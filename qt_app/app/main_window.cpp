@@ -4,6 +4,12 @@
 #include "window_bar.h"
 #include "home_page.h"
 #include "home_search.h"
+#include "settings_search.h"
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QJsonArray>
+#include <QTableWidget>
+#include <QTextCursor>
 #include "editor_window.h"
 #include "editor_workspace.h"
 #include "canvas_view.h"
@@ -23,6 +29,9 @@
 #include "shell_shortcuts.h"
 #include "mcp_settings.h"
 #include <QCloseEvent>
+#include <memory>
+#include <optional>
+#include <vector>
 #include <QDir>
 #include <QToolButton>
 #include <QFileDialog>
@@ -110,7 +119,7 @@ public:
         copy->setObjectName(QStringLiteral("status_copy_text"));
         addAction(copy);
         connect(copy, &QAction::triggered, this, [this] { QApplication::clipboard()->setText(fullText_); });
-        auto* details = new QAction(QStringLiteral("查看完整结果…"), this);
+        auto* details = new QAction(QStringLiteral("查看完整结果"), this);
         addAction(details);
         connect(details, &QAction::triggered, this, [this] { showDetails(); });
         hide();
@@ -209,6 +218,113 @@ MainWindow::MainWindow(QWidget* parent, QNetworkAccessManager* marketplaceNetwor
     auto* caption = new WindowBar(this);
     auto* search = new HomeSearch(caption);
     caption->setCenterWidget(search);
+    auto templateNames = std::make_shared<std::optional<std::vector<std::pair<QString, QString>>>>();
+    connect(search, &HomeSearch::searchActivated, search, [templateNames] { templateNames->reset(); });
+    search->setContentSearch([this, templateNames](const QString& command, const QString& query) {
+        QList<HomeSearchResult> hits;
+        // Search value snapshots only. Optional pages remain unloaded until a result is opened.
+        const bool global = command.isEmpty();
+        const bool en = applicationLanguage() == "en";
+        const auto matches = [&query](const QString& text) { return query.isEmpty() || settingsSearchMatches(text, query); };
+        if (global || command == "config") {
+            if (!templateNames->has_value()) *templateNames = reusableGraphTemplateNames();
+            for (const auto& [id, name] : templateNames->value()) {
+                if (matches(name)) hits.append({"config", name, en ? "Node template" : "节点模板", id});
+                if (hits.size() >= 12) break;
+            }
+        }
+        if (global || command == "task") {
+            const auto items = QJsonDocument::fromJson(QSettings().value(QLatin1String(project_media::itemsKey)).toByteArray())
+                .object().value("items").toArray();
+            int count=0;
+            for (const auto& item : items) {
+                const auto path = item.toObject().value("path").toString();
+                if (matches(QFileInfo(path).fileName())) {
+                    hits.append({"task", QFileInfo(path).fileName(), en ? "Media task" : "媒体任务", path});
+                    if (++count >= 12) break;
+                }
+            }
+        }
+        if (global || command == "queue") {
+            int count=0;
+            for (const auto& task : taskQueue_->tasks()) {
+                const auto status = taskStatusText(task.status);
+                const auto name = task.plan.label.isEmpty() ? QFileInfo(task.plan.inputPath).fileName() : task.plan.label;
+                if (matches(QStringList{name, status, task.id, task.plan.inputPath, task.plan.outputPath, task.error}.join(' '))) {
+                    hits.append({"queue", name, (en ? "Queue · " : "任务队列 · ") + status, task.id});
+                    if (++count >= 12) break;
+                }
+            }
+        }
+        if (global || command == "log") {
+            if (const auto* service = maintenanceLogService(editor_)) {
+                const auto entries = service->entries();
+                int count=0;
+                for (auto it=entries.crbegin(); it!=entries.crend(); ++it) {
+                    if (matches(*it)) {
+                        hits.append({"log", it->section(QStringLiteral(" · "), 2), it->section(QStringLiteral(" · "), 0, 1), *it});
+                        if (++count >= (global ? 4 : 12)) break;
+                    }
+                }
+            }
+        }
+        if (command == "plugin search") {
+            const auto* route = router_->widget(5);
+            for (const auto& name : extensionCompletionNames(route->findChild<QWidget*>("extension_page")))
+                if (matches(name)) hits.append({"plugin", name, en ? "Marketplace plugin" : "插件市场", "search " + name});
+        }
+        return hits;
+    });
+    connect(search, &HomeSearch::resourceRequested, this, [this](const QString& command, const QString& id, const QString& query) {
+        if (command == "home") { navigateTo(kHome); return; }
+        if (command == "editor") { showNodeEditor(editor()); return; }
+        if (command == "about") { if (auto* action = findChild<QAction*>("shell_version")) action->trigger(); return; }
+        if (command == "plugin") { openPlugins(id); return; }
+        const int route = command == "log" ? 6 : command == "queue" ? 1 : command == "task" ? 0 : 2;
+        navigateTo(route);
+        auto* page = router_->widget(route);
+        const auto fieldName = route == 6 ? "log_search" : route == 1 ? "task_queue_search" : route == 0 ? "project_media_search" : "";
+        auto* field = page->findChild<QLineEdit*>(QLatin1String(fieldName));
+        if (route == 6) {
+            for (const auto* name : {"log_source", "log_level"})
+                if (auto* choice = page->findChild<QComboBox*>(name)) choice->setCurrentIndex(0);
+        } else if (route == 1) {
+            if (auto* choice = page->findChild<QComboBox*>("task_queue_status_filter")) choice->setCurrentIndex(0);
+        } else if (route == 0) {
+            if (auto* choice = page->findChild<QComboBox*>("project_media_filter")) choice->setCurrentIndex(0);
+        }
+        if (field) {
+            field->setText(route == 1 && !id.isEmpty() ? id : route == 0 && !id.isEmpty() ? QFileInfo(id).fileName() : query);
+            field->setFocus();
+            field->selectAll();
+        }
+        if (route == 1 && !id.isEmpty()) {
+            if (auto* table = page->findChild<QTableWidget*>("task_queue_table")) {
+                for (int row=0; row<table->rowCount(); ++row) if (table->item(row,0)->data(Qt::UserRole).toString() == id) {
+                    table->selectRow(row); table->scrollToItem(table->item(row,0)); break;
+                }
+            }
+        } else if (route == 0 && !id.isEmpty()) {
+            if (auto* list = page->findChild<QListWidget*>("project_media_list")) {
+                for (int row=0; row<list->count(); ++row) if (list->item(row)->data(project_media::pathRole).toString() == id) {
+                    list->setCurrentRow(row, QItemSelectionModel::NoUpdate); list->scrollToItem(list->item(row)); break;
+                }
+            }
+        } else if (route == 2 && !id.isEmpty()) {
+            if (auto* list = page->findChild<QListWidget*>("configuration_templates")) {
+                for (int row=0; row<list->count(); ++row) if (list->item(row)->data(Qt::UserRole).toString() == id) {
+                    list->setCurrentRow(row); list->scrollToItem(list->item(row));
+                    if (auto* scroll = page->findChild<QScrollArea*>("configuration_page")) scroll->ensureWidgetVisible(list);
+                    list->setFocus(); break;
+                }
+            }
+        } else if (route == 6 && !id.isEmpty()) {
+            if (auto* text = page->findChild<QPlainTextEdit*>("log_entries")) {
+                auto cursor = text->document()->find(id);
+                if (!cursor.isNull()) { text->setTextCursor(cursor); text->ensureCursorVisible(); }
+            }
+        }
+    });
     connect(search, &HomeSearch::pluginRequested, this, &MainWindow::openPlugins);
     connect(search, &HomeSearch::fileRequested, this, &MainWindow::openRecentProject);
     connect(search, &HomeSearch::settingRequested, this, [this](const QString& query, const QString& panelId) {
@@ -219,13 +335,7 @@ MainWindow::MainWindow(QWidget* parent, QNetworkAccessManager* marketplaceNetwor
         field->setText(query);
         field->setFocus();
         field->selectAll();
-        // Filtering can move a large panel. Wait for the scroll range to settle,
-        // then align its heading with the top instead of centering its contents.
-        QTimer::singleShot(0, page, [page, panelId] {
-            auto* panel = page->findChild<QWidget*>(panelId);
-            if (panel && panel->isVisible())
-                page->verticalScrollBar()->setValue(panel->mapTo(page->widget(), QPoint()).y() - 12);
-        });
+        locateSettingsSearchResult(page, panelId);
     });
     connect(caption, &WindowBar::settingsRequested, this, [this] { openSettingsWindow(); });
     aiDock_ = editorWindow_->findChild<QDockWidget*>(QStringLiteral("ai_chat_dock"));
@@ -373,7 +483,7 @@ MainWindow::~MainWindow() {
 }
 
 void MainWindow::createActions() {
-    auto* bindSource = new QAction(theme::icon(theme::Icon::Link), QStringLiteral("绑定源文件…"), this);
+    auto* bindSource = new QAction(theme::icon(theme::Icon::Link), QStringLiteral("绑定源文件"), this);
     bindSource->setObjectName(QStringLiteral("action_bind_source"));
     connect(bindSource, &QAction::triggered, this, [this] {
         QPointer<EditorWorkspace> target = quickEditorActive() ? editor_ : editor();
@@ -433,7 +543,7 @@ void MainWindow::createMenus() {
     file->setObjectName(QStringLiteral("shell_menu_file"));
     auto* create = file->addMenu(theme::icon(theme::Icon::NewFile), QStringLiteral("新建"));
     create->setObjectName("shell_menu_new");
-    auto* task = create->addAction(theme::icon(theme::Icon::Video), QStringLiteral("任务…"), this, [this] {
+    auto* task = create->addAction(theme::icon(theme::Icon::Video), QStringLiteral("任务"), this, [this] {
         navigateTo(0);
         chooseProjectMediaFiles(router_->widget(0)->findChild<QWidget*>("project_media_page"));
     });
@@ -465,10 +575,10 @@ void MainWindow::createMenus() {
         });
         action->setObjectName(QStringLiteral("shell_") + id);
     };
-    file->addAction(theme::icon(theme::Icon::Open), QStringLiteral("打开项目…"), this, [this] { openRecentProject({}); })
+    file->addAction(theme::icon(theme::Icon::Open), QStringLiteral("打开项目"), this, [this] { openRecentProject({}); })
         ->setObjectName("shell_open_project");
-    fileCommand(2, "configuration_open", theme::Icon::Open, QStringLiteral("打开配置…"));
-    fileCommand(2, "configuration_import", theme::Icon::Import, QStringLiteral("导入 FPPX…"));
+    fileCommand(2, "configuration_open", theme::Icon::Open, QStringLiteral("打开配置"));
+    fileCommand(2, "configuration_import", theme::Icon::Import, QStringLiteral("导入 FPPX"));
     file->addSeparator();
     file->addAction(theme::icon(theme::Icon::Exit), QStringLiteral("退出"), this, &QWidget::close);
 
@@ -779,11 +889,11 @@ QWidget* MainWindow::makeEditorPage() {
     editorWindowLayout->addWidget(openEditorWindow, 0, Qt::AlignHCenter);
     editorWindowLayout->addStretch();
     editingModes_->addWidget(editorWindowPage);
-    editingModes_->addWidget(createQuickModePage(editor_, editingModes_, [this] {
-        QString error;
-        if (!temporaryQuickMode_ && !setQuickModeEnabled(false, &error)) { statusBar()->showMessage(error, 10000); return; }
-        openConfiguredEditor();
-    }, taskQueue_));
+    // Keep an empty slot until Quick mode is first requested. Its property
+    // editors and node choices otherwise remain allocated behind the home page.
+    auto* quickPlaceholder = new QWidget(editingModes_);
+    quickPlaceholder->setObjectName("quick_mode_placeholder");
+    editingModes_->addWidget(quickPlaceholder);
     layout->addWidget(editingModes_, 1);
     auto* hint = new QLabel(editor_->canvas()->panButton() == Qt::LeftButton
         ? QStringLiteral("双击节点库添加节点 · 拖动端口连接 · 左键平移 · 滚轮缩放")
@@ -798,6 +908,28 @@ QWidget* MainWindow::makeEditorPage() {
 void MainWindow::createEditorRouter() {
     router_ = new QStackedWidget(this);
     router_->setObjectName(QStringLiteral("editor_router"));
+    idleCleanup_ = new QTimer(this);
+    idleCleanup_->setObjectName("inactive_page_cleanup");
+    idleCleanup_->setSingleShot(true);
+    idleCleanup_->setInterval(30000);
+    connect(idleCleanup_, &QTimer::timeout, this, [this] {
+        trimRouteCache(router_->currentIndex(), true);
+        // Hidden settings can be rebuilt from preferences. Drafts and in-flight
+        // credential writes remain owned by the existing page until completed.
+        bool pending = false;
+        if (settingsWindow_ && !settingsWindow_->isVisible()) {
+            for (const auto* widget : settingsWindow_->findChildren<QWidget*>())
+                pending = pending || widget->property("settingsPendingChanges").toBool() ||
+                    widget->property("aiCredentialBusy").toBool();
+            if (!pending) {
+                auto* window = settingsWindow_.data();
+                settingsWindow_.clear();
+                window->deleteLater();
+            }
+        }
+        const int active = routeCache_.contains(router_->currentIndex()) ? 1 : 0;
+        if (pending || routeCache_.size() > active) idleCleanup_->start();
+    });
     // Reserve the optional plugin slot, so Logs keeps its route across toggles.
     for (int index = 0; index <= 6; ++index) {
         if (index == 4) { router_->addWidget(makeEditorPage()); continue; }
@@ -857,12 +989,12 @@ void MainWindow::ensureRoute(int index) {
     translateWidgetTree(page);
 }
 
-void MainWindow::trimRouteCache(int activeIndex) {
+void MainWindow::trimRouteCache(int activeIndex, bool releaseInactive) {
     if (activeIndex != 4 && activeIndex != kHome) {
         routeCache_.removeAll(activeIndex);
         routeCache_.append(activeIndex);
     }
-    const qsizetype retained = noPreload() ? 1 : 2;
+    const qsizetype retained = releaseInactive ? (routeCache_.contains(activeIndex) ? 1 : 0) : (noPreload() ? 1 : 2);
     while (routeCache_.size() > retained) {
         qsizetype candidate = -1;
         for (qsizetype position = 0; position < routeCache_.size(); ++position) {
@@ -871,7 +1003,8 @@ void MainWindow::trimRouteCache(int activeIndex) {
             auto* route = router_->widget(index);
             bool pending = false;
             if (route) for (const auto* widget : route->findChildren<QWidget*>())
-                pending = pending || widget->property("settingsPendingChanges").toBool();
+                pending = pending || widget->property("settingsPendingChanges").toBool() ||
+                    widget->property("ffmpegpp.keepResident").toBool() || widget->property("aiCredentialBusy").toBool();
             if (!pending) { candidate = position; break; }
         }
         // Unsaved settings drafts stay resident until saved or explicitly reverted.
@@ -906,6 +1039,7 @@ void MainWindow::navigateTo(int index) {
         static const QStringList routes{"projects", "queue", "presets", "settings", "editor", "plugins", "logs", "home"};
         recordApplicationLog(QStringLiteral("Navigate to %1").arg(routes.value(index)), QStringLiteral("frontend"), QStringLiteral("debug"));
     }
+    if (idleCleanup_) idleCleanup_->start();
     ensureRoute(index);
     router_->setCurrentIndex(index);
     if (index == kHome) {
@@ -1019,7 +1153,8 @@ void MainWindow::enqueueEditorGraph(EditorWorkspace* workspace) {
         return;
     }
     const auto ids = taskQueue_->enqueueCurrentSource(workspace, &error);
-    const auto notice = ids.isEmpty() ? error : localize(QStringLiteral("已加入 %1 个任务。")).arg(ids.size());
+    const auto notice = ids.isEmpty() ? error : (applicationLanguage().startsWith("en") ? QStringLiteral("Added %1 task(s), waiting for Start.")
+        : QStringLiteral("已加入 %1 个任务，等待手动开始。")).arg(ids.size());
     statusBar()->showMessage(notice, 10000);
     editorWindow_->statusBar()->showMessage(notice, 10000);
     if (!ids.isEmpty()) navigateTo(1);
@@ -1096,8 +1231,23 @@ bool MainWindow::quickEditorActive() const {
     return temporaryQuickMode_ || quickModeEnabled();
 }
 
+void MainWindow::ensureQuickModePage() {
+    auto* placeholder = editingModes_->widget(1);
+    if (placeholder->objectName() != "quick_mode_placeholder") return;
+    auto* page = createQuickModePage(editor_, editingModes_, [this] {
+        QString error;
+        if (!temporaryQuickMode_ && !setQuickModeEnabled(false, &error)) { statusBar()->showMessage(error, 10000); return; }
+        openConfiguredEditor();
+    }, taskQueue_);
+    editingModes_->removeWidget(placeholder);
+    delete placeholder;
+    editingModes_->insertWidget(1, page);
+    translateWidgetTree(page);
+}
+
 void MainWindow::updateEditingMode() {
     const bool quick = quickEditorActive();
+    if (quick) ensureQuickModePage();
     // Quick mode owns application and admission of its draft. The graph
     // action cannot queue the previous graph while that draft is on screen.
     findChild<QAction*>("action_enqueue_graph")->setEnabled(!quick);
@@ -1207,6 +1357,8 @@ void MainWindow::setPluginsEnabled(bool enabled) {
     updateNavigationWidth();
 }
 bool MainWindow::eventFilter(QObject* watched, QEvent* event) {
+    if (idleCleanup_ && watched == settingsWindow_ && event->type() == QEvent::Hide)
+        idleCleanup_->start();
     if (watched == this && event->type() == QEvent::DevicePixelRatioChange) {
         if (auto* mark = navigationPane_->findChild<QLabel*>("brand_mark"))
             mark->setPixmap(theme::appIcon().pixmap(QSize(30, 30), devicePixelRatioF()));

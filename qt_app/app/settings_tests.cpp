@@ -343,6 +343,12 @@ private slots:
             QVERIFY(caption);
             QCOMPARE(caption->height(), WindowBar::dialogHeight);
             QCOMPARE(dialog.layout()->menuBar(), caption);
+            const int original = dialog.property("ffmpegpp.originalWidth").toInt();
+            QVERIFY(original > 0);
+            QTRY_COMPARE(dialog.width(), qMin(qRound(original * 1.5), dialog.screen()->availableGeometry().width() - 32));
+            const auto widened = dialog.size();
+            dialog.hide(); dialog.show();
+            QCOMPARE(dialog.size(), widened);
             if (item.first == QDialogButtonBox::Close) capture(dialog, "standard-close-zh");
         }
         QVERIFY(applyApplicationLanguage("en"));
@@ -358,6 +364,33 @@ private slots:
         QCOMPARE(box->button(QDialogButtonBox::Close)->text().remove('&'), QStringLiteral("关闭"));
         capture(dialog, "standard-buttons-zh");
     }
+    void settingsSwitchingKeepsAnimationBounded() {
+        MainWindow window;
+        window.show();
+        window.openSettingsWindow("general");
+        auto* settings = window.findChild<QMainWindow*>("settings_window");
+        auto* section = settings->findChild<QComboBox*>("settings_section");
+        auto* page = settings->findChild<QScrollArea*>("settings_page");
+        auto* sidebar = settings->findChild<QWidget*>("settings_sidebar");
+        QVERIFY(section && page && sidebar);
+        QTRY_VERIFY(settings->isVisible());
+        QList<qint64> timings;
+        for (int repeat = 0; repeat < 24; ++repeat) {
+            QElapsedTimer elapsed;
+            elapsed.start();
+            section->setCurrentIndex(1 + repeat % (section->count() - 1));
+            QCoreApplication::processEvents();
+            page->viewport()->grab();
+            timings.append(elapsed.nsecsElapsed() / 1000);
+            QVERIFY(page->viewport()->findChildren<ffmpegpp::theme::Motion*>("entrance").size() <= 1);
+        }
+        std::sort(timings.begin(), timings.end());
+        qInfo() << "Settings switch microseconds median=" << timings.at(timings.size() / 2)
+                << "p95=" << timings.at(timings.size() * 95 / 100);
+        QTRY_VERIFY(!page->viewport()->graphicsEffect());
+        capture(*settings, "settings-switch-final");
+    }
+
     void settingsCaptionSearchIsScopedAndStable() {
         MainWindow window;
         window.show();
@@ -1016,6 +1049,27 @@ private slots:
         auto* versions = browser->findChild<QLabel*>("extensionUpdateVersions");
         QVERIFY(versions && versions->accessibleName().contains("1.0.0 → 1.1.0"));
         capture(window, "plugin-updates");
+        enter("/plugin search Studio");
+        QCOMPARE(field->text(),QStringLiteral("Studio"));
+        QTRY_COMPARE(count->text(),QStringLiteral("1"));
+        QCOMPARE(network.urls.size(),2);
+        // Search is restricted to names/IDs, without summary-only matches.
+        enter("/plugin search 视频裁切");
+        QCOMPARE(count->text(),QStringLiteral("0"));
+        enter("/plugin search DefinitelyMissingPlugin");
+        QCOMPARE(count->text(),QStringLiteral("0"));
+        window.navigateTo(7); search->setFocus(); search->setText("/plugin se");
+        QCOMPARE(results->currentItem()->text(),QStringLiteral("/plugin search"));
+        QTest::keyClick(search,Qt::Key_Tab);
+        QCOMPARE(search->text(),QStringLiteral("/plugin search "));
+        search->insert("Stu");
+        QVERIFY(!results->findItems(QStringLiteral("Studio Tools"),Qt::MatchExactly).isEmpty());
+        QTest::keyClick(search,Qt::Key_Tab);
+        QCOMPARE(search->text(),QStringLiteral("/plugin search Studio Tools"));
+        QTest::keyClick(search,Qt::Key_Return);
+        QCOMPARE(field->text(),QStringLiteral("Studio Tools"));
+        QCOMPARE(count->text(),QStringLiteral("1"));
+
         window.findChild<QAction*>("shell_version")->trigger();
         auto* version = window.findChild<QDialog*>("version_window");
         QVERIFY(version && version->isWindow() && version->isVisible() && !version->isModal());
@@ -1465,7 +1519,7 @@ private slots:
         QTest::mouseMove(window.windowHandle(), bar->mapTo(&window, origin));
         QTest::keyClick(&window, Qt::Key_S);
         QTRY_VERIFY(sources->isVisible());
-        QCOMPARE(sources->actions().last()->text(), QStringLiteral("Add source…"));
+        QCOMPARE(sources->actions().last()->text(), QStringLiteral("Add source"));
         capture(window, "marketplace-en-sources", sources);
         auto* audioSource = sources->actions().at(1);
         const auto itemCenter = sources->actionGeometry(audioSource).center();
@@ -1489,6 +1543,56 @@ private slots:
         QVERIFY(!window.findChild<QWidget*>("extension_page"));
         QVERIFY(!window.editorWindow()->isVisible());
         QCOMPARE(network.urls.size(), 4);
+    }
+
+    void extensionCardTextRemainsComplete() {
+        using namespace ffmpegpp::app::extensions;
+        FixtureNetwork network;
+        QSettings settings;
+        prepareMarketplace(settings, network);
+        const QString name = QStringLiteral("完整插件名称 Full plugin name ") + QString(60, QLatin1Char('W'));
+        const QString summary = QStringLiteral("这段描述需要完整显示并随卡片宽度换行。 A detailed plugin description that remains visible. ").repeated(4);
+        for (auto& bytes : network.responses) {
+            auto object = QJsonDocument::fromJson(bytes).object();
+            if (!object.value("modules").isArray()) continue;
+            auto modules = object.value("modules").toArray();
+            for (qsizetype i = 0; i < modules.size(); ++i) {
+                auto module = modules[i].toObject();
+                module["name"] = name;
+                module["summary"] = summary;
+                modules[i] = module;
+            }
+            object["modules"] = modules;
+            bytes = QJsonDocument(object).toJson();
+        }
+        std::unique_ptr<QWidget> browser(createExtensionPage(nullptr, {}, &network));
+        browser->resize(640, 500);
+        browser->show();
+        browser->findChild<QToolButton*>("extensionMarket")->click();
+        browser->findChild<QPushButton*>("extensionPrimary")->click();
+        QTRY_COMPARE(browser->findChildren<QFrame*>("extensionCard").size(), 6);
+        const auto cards = browser->findChildren<QFrame*>("extensionCard");
+        QVERIFY(!cards.isEmpty());
+        for (const int points : {12, 18}) {
+            auto font = browser->font();
+            font.setPointSize(points);
+            browser->setFont(font);
+            for (const int width : {640, 1070}) {
+                browser->resize(width, 600);
+                QCoreApplication::processEvents();
+                for (auto* card : cards) {
+                    auto* title = card->findChild<QLabel*>("extensionTitle");
+                    auto* description = card->findChild<QLabel*>("extensionSummary");
+                    QCOMPARE(title->text(), name);
+                    QCOMPARE(description->text(), summary.simplified());
+                    for (auto* label : {title, description}) {
+                        QTRY_VERIFY(label->height() >= label->heightForWidth(label->width()));
+                        QVERIFY(card->rect().contains(label->geometry()));
+                    }
+                }
+            }
+        }
+        capture(*browser, "marketplace-wrapped-text");
     }
 
     void extensionSourceLoadsCatalog() {
@@ -1542,6 +1646,11 @@ private slots:
             auto* version = card->findChild<QLabel*>("extensionVersion");
             auto* description = card->findChild<QLabel*>("extensionSummary");
             QVERIFY(version && description);
+            QCOMPARE(description->text(), description->accessibleName());
+            QVERIFY(description->wordWrap() && description->hasHeightForWidth());
+            auto* title = card->findChild<QLabel*>("extensionTitle");
+            QVERIFY(title && title->wordWrap() && title->hasHeightForWidth());
+            QCOMPARE(title->text(), title->accessibleName());
             QVERIFY(version->height() <= 24);
             QVERIFY(version->fontMetrics().height() < description->fontMetrics().height());
             QVERIFY(version->height() >= version->fontMetrics().height() + 3);
@@ -1588,6 +1697,10 @@ private slots:
             if (!card->isVisible()) continue;
             QVERIFY(viewport->viewport()->width() > card->geometry().right());
             QVERIFY(card->height() >= card->minimumSizeHint().height());
+            for (auto* text : {card->findChild<QLabel*>("extensionTitle"), card->findChild<QLabel*>("extensionSummary")}) {
+                QCOMPARE(text->text(), text->accessibleName());
+                QVERIFY(text->height() >= text->heightForWidth(text->width()));
+            }
             QVERIFY(card->rect().contains(card->findChild<QToolButton*>("extensionInstallModule")->geometry()));
         }
         capture(*browser, "zh-marketplace-640");
@@ -1868,8 +1981,8 @@ private slots:
             auto* open = page->findChild<QPushButton*>("configuration_open");
             auto* import = page->findChild<QPushButton*>("configuration_import");
             fits(open); fits(import); fits(page->findChild<QPushButton*>("configuration_restore_draft"));
-            QCOMPARE(open->text(), QStringLiteral("Open configuration…"));
-            QCOMPARE(import->text(), QStringLiteral("Import FPPX file…"));
+            QCOMPARE(open->text(), QStringLiteral("Open configuration"));
+            QCOMPARE(import->text(), QStringLiteral("Import FPPX file"));
             auto* draft = page->findChild<QLineEdit*>("configuration_template_name");
             draft->setText(raw);
             QSignalSpy draftChanged(draft, &QLineEdit::textChanged);
@@ -1897,7 +2010,7 @@ private slots:
             QCOMPARE(gear->accessibleName(), QStringLiteral("设置"));
             QCOMPARE(clear->text(), QStringLiteral("清空当前记录…"));
             QCOMPARE(log->findChild<QLabel*>("log_summary")->text(), QStringLiteral("显示 0 条 / 保留 1 条（最多 1000 条）"));
-            QCOMPARE(open->text(), QStringLiteral("打开配置…"));
+            QCOMPARE(open->text(), QStringLiteral("打开配置"));
             QCOMPARE(draft->text(), raw);
             QCOMPARE(draftChanged.count(), 0);
             QCOMPARE(filterChanged.count(), 0);
@@ -2248,6 +2361,39 @@ private slots:
         QCOMPARE(search->parentWidget(), window.menuBar());
         QVERIFY(qAbs(search->geometry().center().x() - window.menuBar()->rect().center().x()) <= 2);
     }
+    void settingsSearchFindsDetailsAcrossSections() {
+        MainWindow window;
+        window.show();
+        window.openSettingsWindow("ai");
+        auto* settings = window.findChild<QMainWindow*>("settings_window");
+        QVERIFY(settings);
+        auto* search = settings->findChild<QLineEdit*>("settings_search");
+        auto* section = settings->findChild<QComboBox*>("settings_section");
+        QVERIFY(search && section);
+        QCOMPARE(section->currentData().toString(),QStringLiteral("ai"));
+        search->setText(QStringLiteral("草稿保存间隔"));
+        auto* field = settings->findChild<QComboBox*>("settings_autosave_interval");
+        auto* highlight = settings->findChild<QFrame*>("settings_search_highlight");
+        QTRY_VERIFY(field && field->isVisible() && !field->visibleRegion().isEmpty());
+        QTRY_VERIFY(highlight && highlight->isVisible());
+        auto* scroll = settings->findChild<QScrollArea*>("settings_page");
+        QVERIFY(scroll);
+        QVERIFY(highlight->geometry().intersects(QRect(field->mapTo(scroll->viewport(),QPoint()),field->size())));
+        search->setText(QStringLiteral("轮转备份"));
+        QTRY_VERIFY(settings->findChild<QWidget*>("maintenance_settings_panel")->isVisible());
+        QVERIFY(!searchSettingsPanels(QStringLiteral("轮转备份")).isEmpty());
+        QSettings().setValue("ai/systemPrompt", "PrivateDraftShouldNeverBeIndexed");
+        search->setText("PrivateDraftShouldNeverBeIndexed");
+        QVERIFY(settings->findChild<QLabel*>("settings_empty")->isVisible());
+        QTRY_VERIFY(!highlight->isVisible() || !highlight->isVisibleTo(settings));
+        search->clear();
+        QTRY_VERIFY(!field->isVisible());
+        QCOMPARE(section->currentData().toString(),QStringLiteral("ai"));
+        QVERIFY(builtInUiVocabulary("/tmp/PrivateDraftShouldNeverBeIndexed").isEmpty());
+        QVERIFY(builtInUiVocabulary("草稿保存间隔").contains("Draft save interval"));
+        capture(*settings,"settings-search-detail");
+    }
+
     void settingsSelectorRowsStayHorizontal() {
         MainWindow window;
         window.show();
@@ -3444,7 +3590,7 @@ private slots:
         QVERIFY(experimental && experimental->findChild<QCheckBox*>("settings_plugins_enabled"));
         QCOMPARE(experimental->findChildren<QCheckBox*>().size(), 1);
     }
-    void comboSelectionRequiresClick() {
+    void comboKeyboardTogglesAndCommitsSelection() {
         QScrollArea page;
         page.resize(340, 180);
         auto* content = new QWidget;
@@ -3452,58 +3598,38 @@ private slots:
         auto* combo = new QComboBox(content);
         combo->setGeometry(15, 20, 200, 40);
         combo->addItems({"Alpha", "Bravo", "Charlie"});
-        for (int i = 0; i < 60; ++i) combo->addItem(QString::number(i));
-        combo->setMaxVisibleItems(6);
         combo->setCurrentIndex(1);
         page.setWidget(content);
         page.show();
         combo->setFocus();
         QTRY_VERIFY(combo->isVisible() && page.verticalScrollBar()->maximum() > 0);
         QSignalSpy changed(combo, &QComboBox::currentIndexChanged);
-        QSignalSpy activated(combo, &QComboBox::activated);
         QTest::wheelEvent(page.windowHandle(), combo->mapTo(&page, combo->rect().center()), {0, -120});
         QTRY_VERIFY(page.verticalScrollBar()->value() > 0);
         page.verticalScrollBar()->setValue(0);
-        for (auto key : {Qt::Key_Down, Qt::Key_Up, Qt::Key_Home, Qt::Key_End, Qt::Key_PageDown,
-                         Qt::Key_PageUp, Qt::Key_Space, Qt::Key_F4, Qt::Key_A})
-            QTest::keyClick(combo, key);
-        QTest::keyClick(combo, Qt::Key_Down, Qt::AltModifier);
-        QInputMethodEvent input;
-        input.setCommitString("Charlie");
-        QApplication::sendEvent(combo, &input);
-        auto* list = combo->view();
-        QVERIFY(!list->isVisible());
-        QVERIFY(changed.isEmpty() && activated.isEmpty());
-
-        QTest::mouseClick(combo, Qt::LeftButton);
-        QTRY_VERIFY(list->isVisible());
-        const auto before = list->verticalScrollBar()->value();
-        auto* viewport = list->viewport();
-        QTest::wheelEvent(list->window()->windowHandle(), viewport->mapTo(list->window(), viewport->rect().center()), {0, -120});
-        QTRY_VERIFY(list->verticalScrollBar()->value() > before);
-        const auto hovered = list->model()->index(2, 0);
-        list->setCurrentIndex(hovered);
-        for (auto key : {Qt::Key_Up, Qt::Key_Home, Qt::Key_End, Qt::Key_A, Qt::Key_Space,
-                         Qt::Key_Return, Qt::Key_Enter, Qt::Key_F4})
-            QTest::keyClick(list, key);
-        QTest::keyClick(list, Qt::Key_Down, Qt::AltModifier);
-        QCOMPARE(list->currentIndex(), hovered);
-        QVERIFY(list->isVisible());
-        QTest::keyClick(list, Qt::Key_Escape);
-        QTRY_VERIFY(!list->isVisible());
-        QVERIFY(changed.isEmpty() && activated.isEmpty());
         QCOMPARE(combo->currentIndex(), 1);
-
-        combo->showPopup();
+        auto* list = combo->view();
+        for (auto key : {Qt::Key_F4, Qt::Key_Space, Qt::Key_Down}) {
+            const auto modifier = key == Qt::Key_Down ? Qt::AltModifier : Qt::NoModifier;
+            QTest::keyClick(combo, key, modifier);
+            QTRY_VERIFY(list->isVisible());
+            QTest::keyClick(list, key, modifier);
+            QTRY_VERIFY(!list->isVisible());
+            QCOMPARE(combo->currentIndex(), 1);
+        }
+        QVERIFY(changed.isEmpty());
+        QTest::keyClick(combo, Qt::Key_F4);
         QTRY_VERIFY(list->isVisible());
-        list->scrollTo(hovered);
-        const auto point = list->visualRect(hovered).center();
-        QVERIFY(viewport->rect().contains(point));
-        QTest::mouseMove(viewport, point);
-        QTest::mouseClick(viewport, Qt::LeftButton, Qt::NoModifier, point);
-        QTRY_COMPARE(combo->currentIndex(), 2);
+        QTest::keyClick(list, Qt::Key_Down);
+        QCOMPARE(list->currentIndex().row(), 2);
+        QTest::keyClick(list, Qt::Key_Return);
+        QTRY_VERIFY(!list->isVisible());
+        QCOMPARE(combo->currentIndex(), 2);
         QCOMPARE(changed.size(), 1);
-        QCOMPARE(activated.size(), 1);
+        QTest::keyClick(combo, Qt::Key_F4);
+        QTest::keyClick(list, Qt::Key_Up);
+        QTest::keyClick(list, Qt::Key_Escape);
+        QCOMPARE(combo->currentIndex(), 2);
     }
     void editableComboRetainsTextEditing() {
         QComboBox combo;
@@ -3521,10 +3647,15 @@ private slots:
         QInputMethodEvent input;
         input.setCommitString(QStringLiteral("一"));
         QApplication::sendEvent(&combo, &input);
-        for (auto key : {Qt::Key_Down, Qt::Key_Up, Qt::Key_PageUp, Qt::Key_PageDown, Qt::Key_F4})
+        for (auto key : {Qt::Key_Down, Qt::Key_Up, Qt::Key_PageUp, Qt::Key_PageDown})
             QTest::keyClick(&combo, key);
         QVERIFY(!combo.view()->isVisible());
         QVERIFY(changed.isEmpty());
+        QCOMPARE(combo.currentText(), QStringLiteral("test-my model一"));
+        QTest::keyClick(&combo, Qt::Key_F4);
+        QTRY_VERIFY(combo.view()->isVisible());
+        QTest::keyClick(combo.view(), Qt::Key_F4);
+        QTRY_VERIFY(!combo.view()->isVisible());
         QCOMPARE(combo.currentText(), QStringLiteral("test-my model一"));
     }
     void themeSurfacesStayOpaqueAndConsistentAcrossModes() {

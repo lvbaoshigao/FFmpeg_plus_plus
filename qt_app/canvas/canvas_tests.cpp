@@ -338,6 +338,11 @@ private slots:
         view.setGraph(graph);
         view.setMiniMapVisible(false);
         QCOMPARE(view.gridStyle(), CanvasView::GridStyle::lines);
+        for (auto mode : {theme::Mode::gray, theme::Mode::black, theme::Mode::light}) {
+            const auto& bg = canvas::style::background(mode);
+            QVERIFY(contrastRatio(bg.gridMinor, bg.page) >= 1.25);
+            QVERIFY(contrastRatio(bg.gridMajor, bg.page) >= 1.6);
+        }
         view.setGridStyle(CanvasView::GridStyle::dots);
         for (auto mode : {theme::Mode::gray, theme::Mode::black, theme::Mode::light}) {
             view.setBackgroundMode(mode);
@@ -533,6 +538,37 @@ private slots:
         QCOMPARE(view.paintCount, paints);
         QCOMPARE(view.cursor().shape(), Qt::ArrowCursor);
     }
+    void logicGateGallery() {
+        CanvasView view;
+        view.resize(1100,520);
+        model::PipelineGraph graph;
+        int index=0;
+        for (const auto* name : {"and","or","not","nand","nor","xor","xnor","const1","const0","timeTrigger","random","filenameMatch","extensionMatch"}) {
+            graph.nodes.emplace_back(name,model::PipelineStepType::unknown,model::Json::object(),
+                30+(index%5)*210,40+(index/5)*145,std::string(name));
+            ++index;
+        }
+        view.setGraph(graph);
+        QVERIFY(view.nodeRect("extensionMatch").width()>view.nodeRect("and").width());
+        view.setViewport({{},1.});
+        view.setMiniMapVisible(false);
+        view.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&view));
+        QImage ansi;
+        for (const auto standard : {CanvasView::GateStandard::ansi,CanvasView::GateStandard::iec}) {
+            view.setGateStandard(standard);
+            const auto image = view.grab().toImage();
+            QVERIFY(!image.isNull());
+            if (standard==CanvasView::GateStandard::ansi) ansi=image;
+            else QVERIFY(image!=ansi);
+            const auto directory=qEnvironmentVariable("FFMPEGPP_RESUME_ARTIFACTS");
+            if (!directory.isEmpty()) {
+                QVERIFY(QDir().mkpath(directory));
+                QVERIFY(image.save(QDir(directory).filePath(standard==CanvasView::GateStandard::ansi ? "logic-gates-ansi.png" : "logic-gates-iec.png")));
+            }
+        }
+    }
+
     void renderPerformance() {
         CanvasView view;
         view.resize(1440, 900);
@@ -629,8 +665,8 @@ private slots:
         // Pixel evidence for 40-unit thin grid and 160-unit major grid.
         const auto thin = image.pixelColor(40, 610);
         const auto major = image.pixelColor(160, 610);
-        QCOMPARE(thin, QColor(30, 37, 44));
-        QCOMPARE(major, QColor(42, 52, 64));
+        QCOMPARE(thin, canvas::style::background(theme::Mode::gray).gridMinor);
+        QCOMPARE(major, canvas::style::background(theme::Mode::gray).gridMajor);
         QVERIFY(thin != image.pixelColor(41, 610));
         QVERIFY(major != thin);
         // Grid visibility is only a view preference, even with a transformed viewport.

@@ -70,8 +70,8 @@ const QList<ShellShortcutDefinition>& shellShortcutDefinitions() {
         list.last().defaults.append(QKeySequence(QStringLiteral("Ctrl+K")));
         add(7, "shell_new_task", "新建任务", "Ctrl+T");
         add(7, "shell_new_project", "新建项目", "Ctrl+N");
-        add(7, "shell_open_project", "打开项目…", "Ctrl+O");
-        add(7, "shell_configuration_import", "导入 FPPX…", "Ctrl+Shift+I");
+        add(7, "shell_open_project", "打开项目", "Ctrl+O");
+        add(7, "shell_configuration_import", "导入 FPPX", "Ctrl+Shift+I");
         add(-1, "nav_home", "返回首页", "Alt+Home");
         add(-1, "nav_projects", "转到任务", "Ctrl+1");
         add(-1, "nav_queue", "转到队列", "Ctrl+2");
@@ -96,8 +96,8 @@ const QList<ShellShortcutDefinition>& shellShortcutDefinitions() {
         add(1, "task_queue_retry", "重试所选", "Ctrl+R");
         add(1, "task_queue_open_output", "打开输出目录", "Ctrl+O");
         add(1, "task_queue_clear_all", "清空队列");
-        add(2, "configuration_open", "打开配置…", "Ctrl+O");
-        add(2, "configuration_import", "导入 FPPX…", "Ctrl+Shift+I");
+        add(2, "configuration_open", "打开配置", "Ctrl+O");
+        add(2, "configuration_import", "导入 FPPX", "Ctrl+Shift+I");
         add(2, "configuration_template_rename", "重命名模板", "F2");
         add(2, "configuration_template_duplicate", "复制选中模板", "Ctrl+D");
         add(2, "configuration_template_apply", "应用到当前图", "Ctrl+Return");
@@ -119,11 +119,11 @@ const QList<ShellShortcutDefinition>& shellShortcutDefinitions() {
         list.last().defaults.append(QKeySequence(QStringLiteral("Ctrl+F")));
         add(settingsShortcutScope, "settings_sidebar_collapse", "切换设置侧边栏", "Ctrl+B");
         add(editorShortcutScope, "editor_action_new_tab", "新建标签", "Ctrl+N");
-        add(editorShortcutScope, "editor_action_open", "打开…", "Ctrl+O");
+        add(editorShortcutScope, "editor_action_open", "打开", "Ctrl+O");
         add(editorShortcutScope, "editor_action_save", "保存", "Ctrl+S");
-        add(editorShortcutScope, "editor_action_save_as", "另存为…", "Ctrl+Shift+S");
-        add(editorShortcutScope, "editor_action_import_fppx", "导入 FPPX…", "Ctrl+Shift+I");
-        add(editorShortcutScope, "editor_action_export_fppx", "导出 FPPX…", "Ctrl+Shift+E");
+        add(editorShortcutScope, "editor_action_save_as", "另存为", "Ctrl+Shift+S");
+        add(editorShortcutScope, "editor_action_import_fppx", "导入 FPPX", "Ctrl+Shift+I");
+        add(editorShortcutScope, "editor_action_export_fppx", "导出 FPPX", "Ctrl+Shift+E");
         add(editorShortcutScope, "editor_action_hide_window", "隐藏编辑器窗口", "Ctrl+W");
         add(editorShortcutScope, "editor_action_enqueue", "加入任务队列", "Ctrl+Return");
         add(editorShortcutScope, "editor_action_validate_graph", "校验流程", "F6");

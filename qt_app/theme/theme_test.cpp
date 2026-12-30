@@ -13,6 +13,8 @@
 #include <QLabel>
 #include <QMenu>
 #include <QPushButton>
+#include <QPainter>
+#include <QElapsedTimer>
 #include <QToolButton>
 #include <QScreen>
 #include <QSettings>
@@ -21,6 +23,20 @@
 #include <QTest>
 
 using namespace ffmpegpp::theme;
+
+class CountedPage final : public QWidget {
+public:
+    int paints = 0;
+    using QWidget::QWidget;
+protected:
+    void paintEvent(QPaintEvent*) override {
+        ++paints;
+        QPainter painter(this);
+        painter.fillRect(rect(), palette().window());
+        for (int i = 0; i < 200; ++i)
+            painter.drawText(16 + (i % 6) * 140, 24 + (i / 6) * 20, QStringLiteral("设置文字 Settings"));
+    }
+};
 
 class ThemeTest final : public QObject {
     Q_OBJECT
@@ -102,7 +118,8 @@ private slots:
         for (auto* button : {text, upload, swatch, navigation}) layout->addWidget(button);
         layout->addWidget(tool);
         window.show();
-        QCoreApplication::processEvents();
+        QVERIFY(QTest::qWaitForWindowExposed(&window));
+        window.grab();
         QVERIFY(text->icon().isNull());
         QVERIFY(tool->icon().isNull());
         QVERIFY(!upload->icon().isNull());
@@ -112,11 +129,11 @@ private slots:
         QVERIFY(!navigation->icon().isNull());
         text->setText({});
         tool->setToolButtonStyle(Qt::ToolButtonIconOnly);
-        text->repaint(); tool->repaint();
+        text->grab(); tool->grab();
         QVERIFY(!text->icon().isNull());
         QVERIFY(!tool->icon().isNull());
         text->setText("保存");
-        text->repaint();
+        text->grab();
         QVERIFY(text->icon().isNull());
     }
     void bundledIconsFollowPalette() {
@@ -142,6 +159,33 @@ private slots:
         }
         QVERIFY(!appIcon().pixmap(32, 32).isNull());
         QVERIFY(QFile::exists(":/ffmpegpp/tabler/LICENSE"));
+    }
+
+    void mainlineLogicGateVectorsStayInsideBounds() {
+        QSet<QByteArray> sourceFiles;
+        const QColor ink("#e58b82");
+        for (const auto* name : {"and","or","not","nand","nor","xor","xnor"}) {
+            QFile source(QStringLiteral(":/ffmpegpp/tabler/outline/logic-%1.svg").arg(QLatin1String(name)));
+            QVERIFY(source.open(QIODevice::ReadOnly));
+            const auto bytes = source.readAll();
+            QVERIFY(bytes.contains("currentColor") && bytes.contains("viewBox"));
+            QVERIFY(!sourceFiles.contains(bytes)); sourceFiles.insert(bytes);
+            for (const auto ratio : {1.,1.25,1.5,2.}) {
+                QImage image(QSize(88,64)*ratio,QImage::Format_ARGB32_Premultiplied);
+                image.setDevicePixelRatio(ratio);
+                image.fill(Qt::transparent);
+                QPainter painter(&image);
+                QVERIFY(drawLogicGate(painter,QLatin1String(name),QRectF(8,8,72,48),ink));
+                painter.end();
+                int pixels=0;
+                for (int y=0;y<image.height();++y) for (int x=0;x<image.width();++x) {
+                    if (!image.pixelColor(x,y).alpha()) continue;
+                    ++pixels;
+                    QVERIFY(x>=8*ratio && x<80*ratio && y>=8*ratio && y<56*ratio);
+                }
+                QVERIFY(pixels>80);
+            }
+        }
     }
 
     void switchReversalAndReducedMotion() {
@@ -188,6 +232,64 @@ private slots:
         QVERIFY(frame != check.grab().toImage());
     }
 
+    void entrancesReuseArtworkAndReleaseIt() {
+        apply(*qApp, Mode::gray);
+        QVERIFY(!QApplication::isEffectEnabled(Qt::UI_AnimateMenu));
+        QVERIFY(!QApplication::isEffectEnabled(Qt::UI_FadeMenu));
+        QVERIFY(!QApplication::isEffectEnabled(Qt::UI_AnimateCombo));
+        for (bool popup : {false, true}) {
+            CountedPage page(nullptr, popup ? Qt::Popup : Qt::Window);
+            page.resize(900, 600);
+            page.show();
+            QVERIFY(QTest::qWaitForWindowExposed(&page));
+            for (int repeat = 0; repeat < 8; ++repeat) {
+                reveal(&page);
+                auto* motion = page.findChild<Motion*>("entrance");
+                QVERIFY(motion && motion->state() == Motion::Running);
+                page.grab();
+                const int count = page.paints;
+                QElapsedTimer elapsed;
+                elapsed.start();
+                for (int frame = 1; frame < 10; ++frame) {
+                    motion->setCurrentTime(frame * motion->duration() / 10);
+                    page.grab();
+                }
+                qInfo() << "cached entrance" << popup << "frames=9 ms=" << elapsed.elapsed()
+                        << "source paints=" << page.paints - count;
+                QVERIFY(page.paints - count <= 1);
+                motion->setCurrentTime(motion->duration());
+                QVERIFY(!page.graphicsEffect());
+                QCOMPARE(page.findChildren<Motion*>("entrance").size(), 1);
+            }
+            reveal(&page);
+            QTest::mouseClick(&page, Qt::LeftButton);
+            QVERIFY(!page.graphicsEffect());
+            page.hide();
+            QVERIFY(!page.graphicsEffect());
+        }
+    }
+
+    void longChoicesWrapInsideCompactPopup() {
+        apply(*qApp, Mode::gray);
+        QComboBox combo;
+        const QString choice = QStringLiteral("完整的下拉选项 Longer option that must remain readable ") + QString(25, QLatin1Char('W'));
+        combo.addItems({QStringLiteral("短选项"), choice});
+        combo.resize(200, 44);
+        combo.show();
+        combo.showPopup();
+        auto* view = combo.view();
+        QTRY_VERIFY(view->isVisible());
+        QCOMPARE(view->textElideMode(), Qt::ElideNone);
+        const auto shortItem = view->model()->index(0, 0);
+        const auto longItem = view->model()->index(1, 0);
+        QTRY_VERIFY(view->visualRect(longItem).height() > view->visualRect(shortItem).height() * 2);
+        QVERIFY(view->window()->width() <= combo.width() + 8);
+        QCOMPARE(combo.itemText(1), choice);
+        QTRY_VERIFY(!view->window()->graphicsEffect());
+        capture(*view->window(), "wrapped-combo-options");
+        combo.hidePopup();
+    }
+
     void menuAndCombo() {
         for (const auto mode : {Mode::light, Mode::gray}) {
             apply(*qApp, mode);
@@ -195,7 +297,7 @@ private slots:
             QMenu menu;
             auto* file = menu.addMenu(icon(Icon::NewFile), QStringLiteral("新建"));
             file->addAction(QStringLiteral("任务"));
-            auto* open = menu.addAction(icon(Icon::Open), QStringLiteral("打开项目…"));
+            auto* open = menu.addAction(icon(Icon::Open), QStringLiteral("打开项目"));
             open->setShortcut(QKeySequence::Open);
             menu.addAction(icon(Icon::Save), QStringLiteral("保存"))->setEnabled(false);
             menu.addSeparator();
@@ -229,7 +331,7 @@ private slots:
             list->setCurrentIndex(index);
             QCOMPARE(box.currentIndex(), 2);
             const auto image = list->viewport()->grab().toImage();
-            const auto color = [&image](int x, int y) {
+            const auto color = [&image](qreal x, qreal y) {
                 return image.pixelColor(qFloor((x + .5) * image.devicePixelRatio()),
                                         qFloor((y + .5) * image.devicePixelRatio()));
             };
@@ -243,8 +345,9 @@ private slots:
             QVERIFY(surface != selected && surface != hover && hover != selected);
             // The selected row has rounded corners and a gap before the hover layer.
             QCOMPARE(color(checked.left() + 1, checked.top() + 2), surface);
-            QCOMPARE(color(x, checked.bottom()), surface);
-            QCOMPARE(color(x, hovered.top()), surface);
+            // Sample the middle of the gap, avoiding a fractional-DPI antialiased edge.
+            QCOMPARE(color(x, checked.bottom() + .5), surface);
+            QVERIFY(color(x, hovered.top()) != hover);
             QTRY_VERIFY(!list->window()->graphicsEffect());
             capture(*list->window(), "combo" + suffix);
             QTest::mouseClick(list->viewport(), Qt::LeftButton, Qt::NoModifier, list->visualRect(index).center());
@@ -269,13 +372,14 @@ private slots:
         window.resize(720, 230);
         window.show();
         QVERIFY(QTest::qWaitForWindowExposed(&window));
+        QTRY_VERIFY(layout->contentsRect().isValid());
         QVERIFY(compact->width() >= 144 && compact->width() <= 184);
         QVERIFY(editable->width() > compact->width());
         QVERIFY(longText->width() > compact->width());
         const auto smallWidth = compact->width();
         const auto largeWidth = longText->width();
         for (auto* field : {compact, editable, longText}) {
-            QCOMPARE(field->geometry().right(), layout->contentsRect().right());
+            QTRY_COMPARE(field->geometry().right(), layout->contentsRect().right());
             QVERIFY(field->width() <= 264);
         }
         compact->addItem(QString(90, 'M'));
@@ -354,6 +458,7 @@ private slots:
             window.move(screen.left() + 16, above ? screen.bottom() - window.height() - 16 : screen.top() + 16);
             window.show();
             QVERIFY(QTest::qWaitForWindowExposed(&window));
+            QTRY_VERIFY(window.rect().contains(box->geometry()));
             QVERIFY(label->geometry().right() < box->x());
             QCOMPARE(label->buddy(), box);
             QVERIFY(label->geometry().contains(label->x(), box->geometry().center().y()));

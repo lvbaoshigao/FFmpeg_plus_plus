@@ -1,6 +1,7 @@
 #include "wrapping_checkbox.h"
 #include "quick_mode.h"
 #include "combo_row.h"
+#include "flow_layout.h"
 #include "editor_workspace.h"
 #include "general_settings.h"
 #include "node_form_schema.h"
@@ -91,25 +92,19 @@ widgets::SourceMediaMetadata metadata(const model::PipelineNode& source) {
 }
 class ButtonGrid final : public QWidget {
 public:
-    explicit ButtonGrid(QWidget* parent) : QWidget(parent), grid_(new QGridLayout(this)) { grid_->setContentsMargins(0, 0, 0, 0); }
+    explicit ButtonGrid(QWidget* parent) : QWidget(parent), flow_(new theme::FlowLayout) {
+        setLayout(flow_);
+        auto policy = QSizePolicy(QSizePolicy::Preferred, QSizePolicy::Fixed);
+        policy.setHeightForWidth(true);
+        setSizePolicy(policy);
+    }
     QPushButton* add(const QString& title, const char* name) {
         auto* button = new QPushButton(title, this); button->setObjectName(QLatin1String(name)); button->setAccessibleName(title);
-        buttons_.push_back(button); arrange(); return button;
+        flow_->addWidget(button);
+        return button;
     }
-protected:
-    void resizeEvent(QResizeEvent* event) override { QWidget::resizeEvent(event); arrange(); }
 private:
-    void arrange() {
-        while (auto* item = grid_->takeAt(0)) delete item;
-        int column = 0, row = 0, used = 0;
-        for (auto* button : buttons_) {
-            const int need = button->sizeHint().width();
-            if (column && used + need + grid_->horizontalSpacing() > width()) { ++row; column = 0; used = 0; }
-            grid_->addWidget(button, row, column++); used += need + grid_->horizontalSpacing();
-        }
-    }
-    QGridLayout* grid_;
-    std::vector<QPushButton*> buttons_;
+    theme::FlowLayout* flow_;
 };
 class EditingModePanel final : public QFrame {
 public:
@@ -179,7 +174,10 @@ public:
         enabled_ = new theme::WrappingCheckBox(ui("启用选中步骤", "Enable selected step"), sequencePane); enabled_->setObjectName(QStringLiteral("quick_mode_enabled")); sequenceLayout->addWidget(enabled_);
         available_ = new QComboBox(sequencePane); available_->setObjectName(QStringLiteral("quick_mode_available_steps")); available_->setAccessibleName(ui("可添加的处理步骤", "Available processing steps"));
         available_->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon); available_->setMinimumContentsLength(8);
-        sequenceLayout->addLayout(theme::comboRow(available_, available_->accessibleName()));
+        availableRow_ = new QWidget(sequencePane);
+        availableRow_->setObjectName("quick_mode_available_row");
+        availableRow_->setLayout(theme::comboRow(available_, available_->accessibleName()));
+        sequenceLayout->addWidget(availableRow_);
         add_ = new QPushButton(ui("添加处理步骤", "Add processing step"), sequencePane); add_->setObjectName(QStringLiteral("quick_mode_add")); sequenceLayout->addWidget(add_);
         auto* parameterPane = new QWidget(split_); parameterPane->setMinimumWidth(0);
         auto* parameterLayout = new QVBoxLayout(parameterPane); parameterLayout->setContentsMargins(0, 0, 0, 0);
@@ -316,7 +314,7 @@ private:
         const auto ids = queue_->enqueueCurrentSource(workspace_, &error);
         message_ = ids.isEmpty()
             ? ui("媒体方案已保存，加入队列失败：%1", "Media plan saved; queue submission failed: %1").arg(error)
-            : ui("媒体方案已保存，已加入 %1 个任务。", "Media plan saved; queued %1 task(s).").arg(ids.size());
+            : ui("媒体方案已保存，已加入 %1 个任务，等待手动开始。", "Media plan saved; queued %1 task(s), waiting for Start.").arg(ids.size());
         updateButtons();
     }
     void setStage(int stage) {
@@ -339,7 +337,7 @@ private:
         previousStage_->setVisible(stage_ == 2); previousStage_->setEnabled(hasDraft);
         name_->setEnabled(hasDraft); media_->setEnabled(hasDraft && stage_ == 1 && (!workspace_ || workspace_->sourcePath().isEmpty()));
         properties_->setEnabled(hasDraft); list_->setEnabled(hasDraft); raw_->setEnabled(stage_ == 2 && selectedNode() != nullptr);
-        add_->setVisible(stage_ == 1); available_->setVisible(stage_ == 1); enabled_->setVisible(stage_ == 1);
+        add_->setVisible(stage_ == 1); availableRow_->setVisible(stage_ == 1); enabled_->setVisible(stage_ == 1);
         up_->setVisible(stage_ == 1); down_->setVisible(stage_ == 1); remove_->setVisible(stage_ == 1);
         const QSignalBlocker enabledBlock(enabled_); enabled_->setEnabled(selected != nullptr); enabled_->setChecked(selected && selected->enabled);
         const auto row = list_->currentRow(); up_->setEnabled(selected && row > 1); down_->setEnabled(selected && draft_ && row < static_cast<int>(draft_->steps.size())); remove_->setEnabled(selected != nullptr);
@@ -357,6 +355,7 @@ private:
         QStringList messages; if (!message_.isEmpty()) messages << message_; if (dirty_) messages << ui("草稿尚未应用到当前图。", "The draft has not been applied to the current graph."); if (stale_) messages << ui("当前图已变化，禁止覆盖。", "The current graph changed; applying is blocked."); messages.append(errors);
         if (messages.isEmpty()) messages << ui("空格启用/禁用，Alt + ↑/↓ 排序，Delete 删除。输入框保留标准文本编辑键。", "Space toggles, Alt + arrows reorder, Delete removes. Text inputs retain standard editing keys."); status_->setText(messages.join('\n'));
     }
+    QWidget* availableRow_ = nullptr;
     QPointer<EditorWorkspace> workspace_; QPointer<TaskQueue> queue_; std::function<void()> openNodeEditor_; std::optional<QuickSequence> draft_; model::PipelineGraph baseGraph_, parameterGraph_;
     bool dirty_ = false, stale_ = false, rebuilding_ = false, applying_ = false, editingParameters_ = false; int stage_ = 1; QString message_;
     QLabel *source_ = nullptr, *status_ = nullptr, *stageOne_ = nullptr, *stageTwo_ = nullptr; QLineEdit* name_ = nullptr; QComboBox *media_ = nullptr, *available_ = nullptr; QListWidget* list_ = nullptr; QCheckBox* enabled_ = nullptr; QSplitter* split_ = nullptr; widgets::PropertyPanel* properties_ = nullptr;

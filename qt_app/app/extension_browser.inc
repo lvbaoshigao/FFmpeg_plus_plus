@@ -174,20 +174,21 @@ bool editMarketSource(QWidget* parent, MarketPreferences& prefs, std::optional<R
     return dialog.exec() == QDialog::Accepted;
 }
 
-// A single-line label with the complete, untranslated value available to
-// assistive technology. It must not constrain the grid to the longest name.
+// Keep names, summaries and request errors readable in narrow cards. Wrapping
+// provides height-for-width without constraining the grid to the longest name.
 class MarketLabel final : public QLabel {
 public:
     explicit MarketLabel(QWidget* parent) : QLabel(parent) {
         setTextFormat(Qt::PlainText);
         setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+        setWordWrap(true);
         setProperty(general_settings::translationDataProperty, true);
     }
     void setValue(const QString& value) {
         value_ = value.simplified();
         setAccessibleName(value_);
         setToolTip(value.toHtmlEscaped().prepend(QStringLiteral("<qt>")).append(QStringLiteral("</qt>")));
-        elide();
+        setText(value_);
     }
     void setCopyable() {
         copyable_ = true;
@@ -217,13 +218,7 @@ protected:
         connect(full, &QAction::triggered, this, [this] { QApplication::clipboard()->setText(value_); });
         menu.exec(event->globalPos());
     }
-    void resizeEvent(QResizeEvent* event) override { QLabel::resizeEvent(event); elide(); }
-    void changeEvent(QEvent* event) override {
-        QLabel::changeEvent(event);
-        if (event->type() == QEvent::FontChange) elide();
-    }
 private:
-    void elide() { setText(fontMetrics().elidedText(value_, Qt::ElideRight, contentsRect().width())); }
     QString value_;
     bool copyable_ = false;
 };
@@ -499,13 +494,6 @@ public:
         local_->setChecked(true);
         navigation->addWidget(tabs);
         navigation->addStretch();
-        sourcesButton_ = textTool(this, "extensionSources", Icon::Storage);
-        sourcesButton_->setPopupMode(QToolButton::InstantPopup);
-        auto* sourcesMenu = new QMenu(sourcesButton_);
-        sourcesMenu->setObjectName(QStringLiteral("extensionSourcesMenu"));
-        sourcesButton_->setMenu(sourcesMenu);
-        connect(sourcesMenu, &QMenu::aboutToShow, this, [this, sourcesMenu] { sourcesMenu->clear(); populate(sourcesMenu); });
-        navigation->addWidget(sourcesButton_);
         field_ = new QLineEdit(this);
         field_->setObjectName(QStringLiteral("extensionSearchField"));
         field_->setClearButtonEnabled(true);
@@ -629,12 +617,27 @@ public:
     }
     ~ExtensionBrowser() override { qApp->removeEventFilter(this); }
     QLineEdit* searchField() const { return field_; }
+    QStringList completionNames() const {
+        QStringList names;
+        for (const auto& entry : entries_) {
+            const auto name = entry.module.value("name").toString();
+            if (!name.isEmpty() && !names.contains(name)) names << name;
+        }
+        return names;
+    }
     void openQuery(const QString& query) {
         if (service_->busy()) { status_->setValue(marketText("已有请求正在进行。", "A request is in progress.")); return; }
         syncStore();
         const bool updates = query.compare("update", Qt::CaseInsensitive) == 0;
-        setMarket(updates);
-        if (updates) {
+        const bool search = query.startsWith("search ", Qt::CaseInsensitive);
+        setMarket(updates || search);
+        if (search) {
+            nameSearch_ = true;
+            field_->setText(query.mid(7).trimmed());
+            field_->setFocus();
+            updateResults();
+            if (!loadedSources_) refresh();
+        } else if (updates) {
             updatesOnly_ = true;
             refresh();
         } else if (!query.isEmpty()) {
@@ -670,7 +673,7 @@ public:
             });
         }
         menu->addSeparator();
-        auto* add = menu->addAction(theme::icon(Icon::Plus), marketText("添加软件源…", "Add source…"));
+        auto* add = menu->addAction(theme::icon(Icon::Plus), marketText("添加软件源", "Add source"));
         add->setObjectName(QStringLiteral("extensionAddSource"));
         add->setEnabled(available && prefs_.sources.size() < 32);
         connect(add, &QAction::triggered, this, [this] { if (editMarketSource(this, prefs_)) invalidate(); });
@@ -739,7 +742,6 @@ private:
         label(local_, marketText("已安装", "Installed"));
         label(market_, marketText("插件市场", "Discover"));
         label(skillsTab_, marketText("AI 技能", "AI skills"));
-        label(sourcesButton_, marketText("软件源", "Sources"));
         label(import_, marketText("导入插件", "Import"));
         label(journal_, marketText("请求日志", "Request logs"));
         label(cancel_, marketText("取消请求", "Cancel request"));
@@ -752,8 +754,8 @@ private:
         if (!prefs_.sources.contains(source) || service_->busy() || anchor->menu()) return;
         auto* options = new QMenu(menu);
         options->setObjectName(QStringLiteral("extensionSourceActions"));
-        auto* edit = options->addAction(theme::icon(Icon::Sliders), marketText("编辑…", "Edit…"));
-        auto* remove = options->addAction(theme::icon(Icon::Trash), marketText("删除…", "Remove…"));
+        auto* edit = options->addAction(theme::icon(Icon::Sliders), marketText("编辑", "Edit"));
+        auto* remove = options->addAction(theme::icon(Icon::Trash), marketText("删除", "Remove"));
         remove->setEnabled(!source.isDefault());
         anchor->setMenu(options);
         connect(options, &QMenu::aboutToHide, this, [anchor = QPointer<QAction>(anchor), options] {
@@ -884,7 +886,7 @@ private:
         setProperty("settingsPendingChanges", running);
         cancel_->setVisible(running);
         progress_->setVisible(running);
-        for (auto* button : {import_, refresh_, local_, market_, skillsTab_, sourcesButton_}) button->setEnabled(!running);
+        for (auto* button : {import_, refresh_, local_, market_, skillsTab_}) button->setEnabled(!running);
         primary_->setEnabled(!running);
         scroll_->widget()->setEnabled(!running);
     }
@@ -929,6 +931,7 @@ private:
     }
     void setMarket(bool market) {
         updatesOnly_ = false;
+        nameSearch_ = false;
         (market ? market_ : local_)->setChecked(true);
         field_->clear();
         updateResults();
@@ -966,9 +969,9 @@ private:
                 const auto& entry = entries_.at(i);
                 if (updatesOnly_ && moduleStatus(entry.module, installed_) != ModuleStatus::UpdateAvailable) continue;
                 if (search.isEmpty() || matches(entry.module.value("name").toString()) || matches(entry.module.value("id").toString()) ||
-                    matches(entry.module.value("summary").toString()) || matches(sourceName(prefs_, entry.source)) ||
+                    (!nameSearch_ && (matches(entry.module.value("summary").toString()) || matches(sourceName(prefs_, entry.source)) ||
                     matches(entry.module.value("author").toObject().value("name").toString()) ||
-                    matches(entry.module.value("tags").toVariant().toStringList().join(' '))) results_ << i;
+                    matches(entry.module.value("tags").toVariant().toStringList().join(' '))))) results_ << i;
             }
         } else {
             for (qsizetype i = 0; i < installed_.size(); ++i) {
@@ -1002,7 +1005,6 @@ private:
         const bool market = market_->isChecked();
         const bool skills = skillsTab_->isChecked();
         pages_->setCurrentIndex(skills ? 1 : 0);
-        sourcesButton_->setVisible(market);
         field_->setPlaceholderText(skills ? marketText("搜索技能名称或标识符", "Search skill names or IDs") : marketText("搜索插件、作者或标识符", "Search plugins, authors or IDs"));
         const auto pages = (results_.size() + pageSize - 1) / pageSize;
         const auto title = skills ? marketText("AI 技能包", "AI skills") : updatesOnly_ ? marketText("插件更新", "Plugin updates") : market ? marketText("插件市场", "Plugin marketplace") : marketText("本地插件", "Installed plugins");
@@ -1104,7 +1106,10 @@ private:
         auto* title = new MarketLabel(card);
         title->setObjectName(QStringLiteral("extensionTitle"));
         title->setValue(name);
-        header->addWidget(title, 1);
+        auto* heading = new QVBoxLayout;
+        heading->setSpacing(6);
+        header->addLayout(heading, 1);
+        heading->addWidget(title);
         const auto status = market ? moduleStatus(module, installed_) : ModuleStatus::AlreadyInstalled;
         const auto badge = market ? module.value("version").toString() : plugin->version;
         auto* version = new QLabel(card);
@@ -1118,13 +1123,14 @@ private:
         // badge from stretching to the artwork height on the same row.
         version->ensurePolished();
         version->setAlignment(Qt::AlignCenter);
-        version->setText(version->fontMetrics().elidedText(display, Qt::ElideRight, 92));
+        version->setText(display);
+        version->setWordWrap(true);
         version->setAccessibleName(display);
         const auto versionText = marketText("版本 · ", "Version · ") + badge;
         version->setToolTip(market ? versionText + QStringLiteral(" · ") + moduleStatusText(status) +
                             QStringLiteral(" · API %1\n").arg(module.value("api_version").toInteger()) +
                             marketText("主程序版本要求 · ", "App requirement · ") + requirement : versionText);
-        header->addWidget(version, 0, Qt::AlignTop);
+        heading->addWidget(version, 0, Qt::AlignLeft);
         auto* description = new MarketLabel(card);
         description->setObjectName(QStringLiteral("extensionSummary"));
         description->setValue(summary.trimmed().isEmpty() ? marketText("无描述", "No description") : summary);
@@ -1253,7 +1259,7 @@ private:
         layout->addWidget(text);
         auto* buttons = new QDialogButtonBox(QDialogButtonBox::Close, &dialog);
         auto* configure = buttons->addButton(marketText("设置与节点…", "Settings and nodes…"), QDialogButtonBox::ActionRole);
-        auto* remove = buttons->addButton(marketText("删除…", "Remove…"), QDialogButtonBox::DestructiveRole);
+        auto* remove = buttons->addButton(marketText("删除", "Remove"), QDialogButtonBox::DestructiveRole);
         auto* rollback = buttons->addButton(marketText("回退…", "Roll back…"), QDialogButtonBox::ActionRole);
         try {
             const auto details = pluginDetails(service_->installedRoot(), plugin.id);
@@ -1360,8 +1366,9 @@ private:
     QList<QWidget*> cards_;
     int columns_ = 0, offset_ = 0;
     bool updatesOnly_ = false;
+    bool nameSearch_ = false;
     bool sourcesValid_ = false, cancelled_ = false, installing_ = false, storeError_ = false;
-    QToolButton *local_, *market_, *skillsTab_, *sourcesButton_, *refresh_, *import_, *journal_, *cancel_, *previous_, *next_;
+    QToolButton *local_, *market_, *skillsTab_, *refresh_, *import_, *journal_, *cancel_, *previous_, *next_;
     QLineEdit* field_;
     MarketLabel *heading_, *status_;
     QStackedWidget* pages_;

@@ -2,6 +2,11 @@
 #include "general_settings.h"
 
 #include <QHash>
+#include <QAbstractButton>
+#include <QComboBox>
+#include <QLabel>
+#include <QLineEdit>
+#include <QPointer>
 #include <QRegularExpression>
 #include <QStringView>
 #include <QWidget>
@@ -162,14 +167,14 @@ const QList<IndexedPanel>& panels() {
         };
         add("settings_appearance_panel", "界面", "Interface",
             "自定义双色 主色 辅色 颜色选择器 取色器 色盘 HEX custom two-tone primary color secondary color color picker "
-            "外观 界面主题 插件主题 插件配色 莫奈取色 系统强调色 海蓝 青绿 鸢紫 琥珀 明暗模式 深灰 黑色 亮色 暗色 浅色 深色 纯黑背景 pure black background 减少动态效果 动画 "
+            "外观 界面主题 插件主题 插件配色 莫奈取色 系统强调色 海蓝 青绿 鸢紫 琥珀 明暗模式 深灰 黑色 亮色 暗色 浅色 深色 纯黑背景 pure black background 减少动态效果 动画 插件主题 恢复默认配色 "
             "monet material system accent color source ocean blue jade violet amber plugin themes palette color mode appearance interface theme dark gray black light reduced motion animations",
             "通用", "General");
         add("settings_language_panel", "语言", "Language",
             "应用语言 界面语言 插件语言 跟随 中文 英文 interface application language plugin language locale follow Chinese English zh en",
             "通用", "General", "settings_general_panel");
         add("settings_behavior_panel", "行为", "Behavior",
-            "关闭预加载 缓存 preload cache lifecycle",
+            "关闭预加载 页面回收 内存 缓存 no preload unload inactive pages memory cache lifecycle",
             "通用", "General", "settings_general_panel");
         add("settings_experimental_panel", "实验性功能", "Experimental features",
             "插件 开关 启用插件系统 插件安装位置 更改目录 路径 plugin plugins installation folder directory path enable disable experimental /plugin", "实验性功能", "Experimental features");
@@ -181,7 +186,7 @@ const QList<IndexedPanel>& panels() {
             "probe threads default output directory path runtime intermediate temporary install uninstall environment hardware acceleration download",
             "处理环境", "Processing tools");
         add("settings_task_panel", "任务队列与通知", "Task queue and notifications",
-            "最大并行任务数 并发 自动 系统通知 托盘 tasks concurrent concurrency system notification tray",
+            "最大并行任务数 并发 自动 系统通知 托盘 完成 失败 保存设置 恢复默认 tasks concurrent concurrency system notification tray complete fail reset",
             "处理环境", "Processing tools");
         add("settings_editing_mode_panel", "编辑模式", "Editing mode",
             "默认编辑方式 节点模式 快速模式 快速配置 default editor mode quick mode configuration nodes", "节点编辑器", "Node editor");
@@ -195,7 +200,7 @@ const QList<IndexedPanel>& panels() {
             "节点库排列 传统 列表 元素布局 逻辑门符号标准 node library layout list traditional logic gate symbols ansi ieee iec",
             "节点编辑器", "Node editor", "settings_editor_preferences");
         add("settings_recovery_panel", "本地草稿", "Local drafts",
-            "自动保存恢复草稿 草稿保存间隔 autosave draft interval recovery", "节点编辑器", "Node editor", "settings_editor_preferences");
+            "自动保存恢复草稿 草稿保存间隔 10秒 30秒 1分钟 2分钟 5分钟 停止编辑 本地恢复 autosave draft interval recovery seconds minutes idle", "节点编辑器", "Node editor", "settings_editor_preferences");
         add("settings_shell_shortcuts", "快捷键", "Keyboard shortcuts",
             "自定义快捷键 键盘 热键 主界面 导航 节点编辑器 画布快捷键 全选 反选 复制 粘贴 删除 撤销 重做 适应画布 自动布局 对齐 分布 隐藏逻辑 端口探测 "
             "搜索素材 任务 队列 启动 暂停 停止 配置库 插件 日志 keyboard shortcuts hotkeys canvas editor navigation task queue presets plugins "
@@ -212,7 +217,7 @@ const QList<IndexedPanel>& panels() {
             "AI 与 MCP", "AI and MCP");
         add("maintenance_settings_panel", "诊断与维护", "Diagnostics and maintenance",
             "诊断与日志 调试 日志保存目录 非常详细的日志 清理缓存 节点使用频次 重置使用次数 缩略图 波形 "
-            "logs directory debug verbose cache cleanup node usage frequency thumbnails", "存储与诊断", "Storage and diagnostics");
+            "保存日志到文件 当前窗口日志 轮转备份 内存日志 波形图片 清空当前日志 logs directory debug verbose cache cleanup node usage frequency thumbnails waveform rotate export", "存储与诊断", "Storage and diagnostics");
         add("update_settings_panel", "版本与更新", "Version and updates",
             "检查更新来源 更新源 Beta 预发布 GitHub 蓝奏云 update source version releases", "版本更新", "Updates");
         add("settings_environment_panel", "环境与存储", "Environment and storage",
@@ -220,6 +225,66 @@ const QList<IndexedPanel>& panels() {
         return result;
     }();
     return entries;
+}
+// Registered documents contain UI vocabulary only and have the fixed panel IDs
+// above as keys. Rebuilding settings replaces their entries instead of growing a cache.
+QHash<QString, QList<SearchField>>& fieldVocabulary() {
+    static QHash<QString, QList<SearchField>> documents;
+    return documents;
+}
+QString staticVocabulary(QWidget* widget) {
+    const auto sources = widget->property("ffmpegpp.i18nSources").toMap();
+    const auto templates = widget->property("ffmpegpp.i18nTemplates").toMap();
+    const bool data = widget->property(general_settings::translationDataProperty).toBool();
+    QStringList texts;
+    for (const auto* name : {"text", "toolTip", "accessibleName", "accessibleDescription", "placeholderText"}) {
+        const QString key = QLatin1String(name);
+        if ((data && (key == "text" || key == "toolTip")) || (qobject_cast<QLineEdit*>(widget) && key == "text")) continue;
+        const auto specification = templates.value(key).toMap();
+        const auto source = specification.isEmpty() ? sources.value(key).toString() : specification.value("source").toString();
+        if (source.isEmpty()) continue;
+        texts << builtInUiVocabulary(source);
+    }
+    if (const auto* combo = qobject_cast<QComboBox*>(widget); combo &&
+        widget->property(general_settings::translationItemsProperty).toBool() && !data)
+        for (int index=0; index<combo->count(); ++index) texts << builtInUiVocabulary(combo->itemText(index));
+    texts.removeDuplicates();
+    return texts.join(' ');
+}
+int panelScore(const IndexedPanel& panel, const QString& query) {
+    int best = settingsSearchScore(panel.document, query);
+    if (query.trimmed().isEmpty()) return best;
+    const auto terms = settingsSearchTerms(query);
+    const auto& document = panel.document;
+    QList<WeightedField> context{{SearchField(document.title),12,true}, {SearchField(document.alternateTitle),8,true},
+        {SearchField(document.section),-5,false}, {SearchField(document.alternateSection),-6,false}};
+    const auto fields = fieldVocabulary().value(panel.id);
+    for (const auto& field : fields) {
+        // Reuse normalized fields. Keep terms from unrelated fields separate.
+        context.append({field,0,true});
+        best = qMax(best, score(context,terms));
+        context.removeLast();
+    }
+    return best;
+}
+int filterSinglePanel(QWidget* panel, const IndexedPanel& entry, const QString& query) {
+    int best = panelScore(entry, query);
+    int targetScore = -1;
+    QWidget* target = nullptr;
+    for (auto* field : panel->findChildren<QWidget*>()) {
+        const auto text = field->property("settingsSearchStaticText").toString();
+        if (text.isEmpty() || query.isEmpty()) continue;
+        // The field must contribute a match. A panel title alone should not
+        // select an arbitrary control at the bottom of a long card.
+        const int score = settingsSearchScore(text, query);
+        if (score < 0) continue;
+        const auto* label = qobject_cast<QLabel*>(field);
+        auto* candidate = label && label->buddy() ? label->buddy() : field;
+        if (candidate->isHidden()) continue;
+        if (score > targetScore) { targetScore=score; target=candidate; }
+    }
+    panel->setProperty("settingsSearchTarget", QVariant::fromValue<QObject*>(target));
+    return best;
 }
 } // namespace
 
@@ -274,7 +339,7 @@ QList<SettingsSearchHit> searchSettingsPanels(const QString& query) {
     QList<SettingsSearchHit> hits;
     const bool english = applicationLanguage() == QStringLiteral("en");
     for (const auto& panel : panels()) {
-        const int score = settingsSearchScore(panel.document, query);
+        const int score = panelScore(panel, query);
         if (score >= 0) hits.append({panel.id, english ? panel.document.alternateTitle : panel.document.title, score,
                                      english ? panel.document.alternateSection : panel.document.section});
     }
@@ -291,17 +356,41 @@ QString settingsPanelKeywords(const QString& panelId) {
     return {};
 }
 
+void prepareSettingsSearch(QWidget* root) {
+    translateWidgetTree(root);
+    for (const auto& entry : panels()) {
+        auto* panel = root->objectName() == entry.id ? root : root->findChild<QWidget*>(entry.id);
+        if (!panel) continue;
+        QList<SearchField> texts;
+        for (auto* widget : panel->findChildren<QWidget*>()) {
+            auto text = staticVocabulary(widget);
+            if (const auto* label = qobject_cast<QLabel*>(widget); label && label->buddy())
+                text += ' ' + staticVocabulary(label->buddy());
+            text = text.simplified();
+            widget->setProperty("settingsSearchStaticText", text);
+            if (!text.isEmpty()) texts.emplaceBack(text);
+        }
+        fieldVocabulary().insert(entry.id, texts);
+    }
+}
+
 int filterSettingsPanel(QWidget* panel, const QString& query) {
     int best = -1;
+    QWidget* target = nullptr;
     for (const auto& entry : panels()) {
-        if (entry.id == panel->objectName()) return settingsSearchScore(entry.document, query);
+        if (entry.id == panel->objectName()) return filterSinglePanel(panel, entry, query);
         if (entry.parent != panel->objectName()) continue;
         if (auto* group = panel->findChild<QWidget*>(entry.id, Qt::FindDirectChildrenOnly)) {
-            const int score = settingsSearchScore(entry.document, query);
+            const int score = filterSinglePanel(group, entry, query);
             group->setVisible(score >= 0);
-            best = (std::max)(best, score);
+            if (score > best) {
+                best = score;
+                target = qobject_cast<QWidget*>(group->property("settingsSearchTarget").value<QObject*>());
+                if (!target) target = group;
+            }
         }
     }
+    panel->setProperty("settingsSearchTarget", QVariant::fromValue<QObject*>(target));
     return best;
 }
 } // namespace ffmpegpp::app

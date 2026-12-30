@@ -18,6 +18,7 @@
 #include <QPainterPath>
 #include <QToolButton>
 #include <QWindow>
+#include <QScreen>
 
 namespace ffmpegpp::app {
 namespace {
@@ -250,8 +251,25 @@ void WindowBar::updateFrame(bool stateChanged) {
 bool WindowBar::eventFilter(QObject* watched, QEvent* event) {
     // Existing user shortcuts are resolved before KeyPress. Never steal text
     // input, keys belonging to another window, or keys in a popup menu.
-    if (event->type() == QEvent::KeyPress && isVisible()) {
+    if ((event->type() == QEvent::ShortcutOverride || event->type() == QEvent::KeyPress) && isVisible()) {
         auto* key = static_cast<QKeyEvent*>(event);
+        auto* popup = QApplication::activePopupWidget();
+        auto* active = activeAction();
+        if (popup && active && active->menu() &&
+            (popup == active->menu() || active->menu()->isAncestorOf(popup)) &&
+            (key->modifiers() == Qt::NoModifier || key->modifiers() == Qt::AltModifier)) {
+            const auto label = active->text();
+            const auto marker = label.indexOf(QLatin1Char('&'));
+            if (marker >= 0 && marker + 1 < label.size() && label.at(marker + 1).toUpper().unicode() == key->key()) {
+                if (event->type() == QEvent::KeyPress && !key->isAutoRepeat()) {
+                    active->menu()->close();
+                    setActiveAction(nullptr);
+                }
+                event->accept();
+                return true;
+            }
+        }
+        if (event->type() == QEvent::ShortcutOverride) return false;
         auto* target = qobject_cast<QWidget*>(watched);
         if (target && target->window() == parentWidget() && key->modifiers() == Qt::NoModifier &&
             !key->isAutoRepeat() && !QApplication::activePopupWidget() &&
@@ -417,6 +435,31 @@ public:
                 !dialog->property("ffmpegpp.decorated").toBool()) {
                 dialog->setProperty("ffmpegpp.decorated", true);
                 new WindowBar(dialog, WindowBar::Mode::Dialog);
+            }
+        }
+        if (event->type() == QEvent::Show) {
+            auto* dialog = qobject_cast<QDialog*>(watched);
+            if (dialog && dialog->isWindow() && !dialog->property("ffmpegpp.widened").toBool()) {
+                dialog->setProperty("ffmpegpp.widened", true);
+                const int original = dialog->width();
+                dialog->setProperty("ffmpegpp.originalWidth", original);
+                const auto area = dialog->screen()->availableGeometry().adjusted(16, 16, -16, -16);
+                const int target = qMin(qRound(original * 1.5), area.width());
+                if (dialog->minimumWidth() == dialog->maximumWidth()) dialog->setFixedWidth(target);
+                else {
+                    if (dialog->maximumWidth() < target) dialog->setMaximumWidth(target);
+                    dialog->resize(target, dialog->height());
+                }
+                const int x = qBound(area.left(), dialog->x() - (target - original) / 2,
+                                     qMax(area.left(), area.right() - dialog->width() + 1));
+                dialog->move(x, dialog->y());
+                // Native platforms can apply the initial map geometry after
+                // Show. Repeat the same target after mapping, without scaling twice.
+                QTimer::singleShot(0, dialog, [dialog, target, x] {
+                    if (!dialog->isVisible()) return;
+                    dialog->resize(target, dialog->height());
+                    dialog->move(x, dialog->y());
+                });
             }
         }
         return false;

@@ -17,6 +17,7 @@
 #include <QKeyEvent>
 #include <QKeySequence>
 #include <QLabel>
+#include <QListView>
 #include <QMenu>
 #include <QPainter>
 #include <QPainterPath>
@@ -24,6 +25,7 @@
 #include <QProxyStyle>
 #include <QStyleOption>
 #include <QSettings>
+#include <QScreen>
 #include <QStyleFactory>
 #include <QStyledItemDelegate>
 #include <QToolTip>
@@ -82,7 +84,14 @@ public:
         if (separator(index)) return {1, 7};
         auto size = QStyledItemDelegate::sizeHint(option, index);
         size.setWidth(size.width() + 24);
-        size.setHeight(qMax(itemHeight, size.height()));
+        auto item = option;
+        initStyleOption(&item, index);
+        // Keep the popup aligned with its field and wrap longer choices.
+        const int icon = item.icon.isNull() ? 0 : item.decorationSize.width() + 4;
+        const int width = qMax(1, combo_->width() - 8 - 18 - 24 - icon - 4);
+        const auto text = item.fontMetrics.boundingRect(QRect(0, 0, width, 100000),
+            Qt::TextWordWrap | Qt::TextWrapAnywhere, item.text);
+        size.setHeight(qMax(itemHeight, qMax(size.height(), text.height() + 12)));
         return size;
     }
 
@@ -121,10 +130,12 @@ public:
             }
         }
         auto content = option;
+        content.features |= QStyleOptionViewItem::WrapText;
+        content.textElideMode = Qt::ElideNone;
+        const bool rtl = option.direction == Qt::RightToLeft;
+        content.rect = rtl ? r.adjusted(24, 0, 0, 0) : r.adjusted(0, 0, -24, 0);
         content.state &= ~(QStyle::State_MouseOver | QStyle::State_Selected | QStyle::State_HasFocus);
         if (current) {
-            const bool rtl = option.direction == Qt::RightToLeft;
-            content.rect = rtl ? r.adjusted(24, 0, 0, 0) : r.adjusted(0, 0, -24, 0);
             painter->save();
             painter->translate(rtl ? r.left() + 20 : r.right() - 19, QRectF(r).center().y());
             painter->setPen(QPen(p.color(enabled ? QPalette::Link : QPalette::Text), 2,
@@ -166,11 +177,42 @@ private:
 
 // The popup's own show/hide events cover mouse, keyboard and programmatic
 // changes, including dismissals that leave the current item unchanged.
+void fitMenuLabels(QMenu* menu) {
+    // QStyleSheetStyle can calculate menu geometry without calling the proxy
+    // style's CT_MenuItem. Measure the shared columns before the first frame.
+    int labels = 0, shortcuts = 0, iconColumn = 0;
+    for (auto* action : menu->actions()) {
+        if (!action->isVisible() || action->isSeparator()) continue;
+        const QFontMetrics metrics(action->font().resolve(menu->font()));
+        auto text = action->text();
+        text.replace(QStringLiteral("&&"), QString(QChar(0x1f)));
+        text.remove('&');
+        text.replace(QChar(0x1f), '&');
+        const auto parts = text.split('	');
+        labels = qMax(labels, metrics.horizontalAdvance(parts.first()));
+        const auto shortcut = parts.size() > 1 ? parts.last()
+            : action->shortcut().toString(QKeySequence::NativeText);
+        shortcuts = qMax(shortcuts, metrics.horizontalAdvance(shortcut));
+        if (!action->icon().isNull() || action->isCheckable()) iconColumn = 20;
+    }
+    if (!menu->property("ffmpegpp.menuMinimumWidth").isValid())
+        menu->setProperty("ffmpegpp.menuMinimumWidth", menu->minimumWidth());
+    const int required = labels + iconColumn + 44 + 8 + (shortcuts ? shortcuts + 20 : 0);
+    const auto screen = menu->screen()->availableGeometry();
+    menu->setMinimumWidth(qMin(screen.width(), qMax(menu->property("ffmpegpp.menuMinimumWidth").toInt(), required)));
+    menu->adjustSize();
+    menu->move(qBound(screen.left(), menu->x(), qMax(screen.left(), screen.right() - menu->width() + 1)), menu->y());
+}
+
 class PopupFilter final : public QObject {
 public:
     using QObject::QObject;
     bool eventFilter(QObject* watched, QEvent* event) override {
         const auto type = event->type();
+        if (auto* menu = qobject_cast<QMenu*>(watched);
+            menu && (type == QEvent::Show || (menu->isVisible() &&
+                (type == QEvent::ActionChanged || type == QEvent::ActionAdded || type == QEvent::ActionRemoved))))
+            fitMenuLabels(menu);
         if (type == QEvent::Polish || type == QEvent::Show || type == QEvent::Paint) {
             // Restore the icon when a responsive control becomes icon-only.
             auto* button = qobject_cast<QAbstractButton*>(watched);
@@ -246,25 +288,35 @@ public:
             event->accept(); // Non-editable combos also use IME commits for type-ahead.
             return true;
         }
-        // An open combo commits Return, F4 and Alt+Down during ShortcutOverride,
-        // before the key press reaches the list. Keep other app shortcuts intact.
-        if (!popup && type == QEvent::ShortcutOverride) return false;
         auto* key = static_cast<QKeyEvent*>(event);
         const auto code = key->key();
-        if (code == Qt::Key_Escape || key->matches(QKeySequence::Cancel)) return false;
-        if (code == Qt::Key_Tab || code == Qt::Key_Backtab) {
-            if (!popup || type != QEvent::KeyPress) return false;
-            combo->hidePopup();
-        } else if (code != Qt::Key_Up && code != Qt::Key_Down && code != Qt::Key_PageUp &&
-                   code != Qt::Key_PageDown && code != Qt::Key_F4 && code != Qt::Key_Select &&
-                   code != Qt::Key_Enter && code != Qt::Key_Return) {
-            if (!popup && combo->isEditable()) return false;
-            if (code != Qt::Key_Home && code != Qt::Key_End && code != Qt::Key_Left &&
-                code != Qt::Key_Right && code != Qt::Key_Space &&
-                (key->text().isEmpty() || !key->text().front().isPrint())) return false;
+        const bool toggle = code == Qt::Key_F4 ||
+            (code == Qt::Key_Down && key->modifiers().testFlag(Qt::AltModifier)) ||
+            (code == Qt::Key_Space && (!combo->isEditable() || popup));
+        if (toggle) {
+            if (type == QEvent::KeyPress && !key->isAutoRepeat()) {
+                if (combo->view()->isVisible()) combo->hidePopup();
+                else combo->showPopup();
+            }
+            event->accept();
+            return true;
         }
-        event->accept();
-        return true;
+        if (popup) {
+            if (type == QEvent::KeyPress && (code == Qt::Key_Tab || code == Qt::Key_Backtab))
+                combo->hidePopup();
+            return false;
+        }
+        if (type == QEvent::ShortcutOverride) return false;
+        if (combo->isEditable() && code != Qt::Key_Up && code != Qt::Key_Down &&
+            code != Qt::Key_PageUp && code != Qt::Key_PageDown) return false;
+        // Closed selectors ignore accidental type-ahead and navigation changes.
+        if (code == Qt::Key_Up || code == Qt::Key_Down || code == Qt::Key_Home ||
+            code == Qt::Key_End || code == Qt::Key_PageUp || code == Qt::Key_PageDown ||
+            (!key->text().isEmpty() && key->text().front().isPrint())) {
+            event->accept();
+            return true;
+        }
+        return false;
     }
 };
 
@@ -284,6 +336,20 @@ public:
 
     QSize sizeFromContents(ContentsType type, const QStyleOption* option, const QSize& contents,
                            const QWidget* widget = nullptr) const override {
+        if (type == CT_MenuItem) {
+            auto size = QProxyStyle::sizeFromContents(type, option, contents, widget);
+            if (const auto* item = qstyleoption_cast<const QStyleOptionMenuItem*>(option);
+                item && item->menuItemType != QStyleOptionMenuItem::Separator) {
+                const auto parts = item->text.split('\t');
+                int textWidth = 0;
+                for (const auto& part : parts) textWidth += item->fontMetrics.horizontalAdvance(part);
+                if (parts.size() > 1) textWidth += 20;
+                // Include the stylesheet's 44-pixel padding and a small gap
+                // between the icon column, text and shortcut/submenu arrow.
+                size.setWidth(qMax(size.width(), textWidth + qMax(20, item->maxIconWidth) + 48));
+            }
+            return size;
+        }
         if (type != CT_ComboBox) return QProxyStyle::sizeFromContents(type, option, contents, widget);
         const auto* combo = qstyleoption_cast<const QStyleOptionComboBox*>(option);
         // Qt measures the longest option, including its icon, for AdjustToContents.
@@ -379,6 +445,13 @@ public:
             auto* delegate = combo->itemDelegate();
             if (delegate && delegate->inherits("QComboBoxDelegate"))
                 combo->setItemDelegate(new ComboRow(combo));
+            if (dynamic_cast<ComboRow*>(combo->itemDelegate())) {
+                if (auto* list = qobject_cast<QListView*>(combo->view())) {
+                    list->setUniformItemSizes(false);
+                    list->setWordWrap(true);
+                }
+                combo->view()->setTextElideMode(Qt::ElideNone);
+            }
         }
         // Rounded QSS surfaces still expose the rectangular window backing
         // unless the popup allows transparent corners before its first show.
@@ -623,6 +696,10 @@ void apply(QApplication& application, Mode mode, const MaterialSeeds& colors) {
     if (!previous.isValid()) {
         application.installEventFilter(new PopupFilter(&application));
         application.setStyle(new WorkbenchStyle);
+        // Avoid a second platform animation on top of the custom scale effect.
+        application.setEffectEnabled(Qt::UI_AnimateMenu, false);
+        application.setEffectEnabled(Qt::UI_FadeMenu, false);
+        application.setEffectEnabled(Qt::UI_AnimateCombo, false);
         auto font = application.font();
         font.setPointSizeF((std::max)(11.0, font.pointSizeF()));
         font.setStyleStrategy(QFont::PreferAntialias);

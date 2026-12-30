@@ -3,6 +3,7 @@
 #include "combo_row.h"
 #include "general_settings.h"
 #include "maintenance_settings.h"
+#include "network_runtime.h"
 
 #include <QCheckBox>
 #include <QComboBox>
@@ -148,6 +149,7 @@ public:
             if (done_) return;
             if (!network_) { complete(Error::network); return; }
             elapsed_.start();
+            recordApplicationLog(networkRuntimeSummary(), "frontend", "debug");
             QStringList routes;
             const auto proxies = network_->proxyFactory() ? network_->proxyFactory()->queryProxy(QNetworkProxyQuery(url_)) : QList<QNetworkProxy>{network_->proxy()};
             for (const auto& proxy : proxies) routes << QStringLiteral("type=%1 host=%2 port=%3").arg(int(proxy.type())).arg(proxy.hostName()).arg(proxy.port());
@@ -209,6 +211,8 @@ private:
         recordApplicationLog(QStringLiteral("Update response host=%1 path=%2 HTTP=%3 network_code=%4 result=%5 elapsed_ms=%6 bytes=%7")
             .arg(url_.host(), url_.path()).arg(status).arg(networkCode).arg(int(error)).arg(elapsed_.isValid() ? elapsed_.elapsed() : 0).arg(response_.body.size()),
             "frontend", error == Error::none ? "info" : "error");
+        if (error == Error::network && !QSslSocket::supportsSsl())
+            recordApplicationLog(missingTlsRuntimeMessage(), "frontend", "error");
         auto callback = std::move(callback_);
         stop();
         deleteLater();
@@ -336,7 +340,7 @@ QString errorDescription(const Result& result) {
     case Error::none: return {};
     case Error::cancelled: return text("已取消检查。");
     case Error::timeout: return text("检查超时，请稍后重试或更换更新源。");
-    case Error::network: return text("无法连接更新源，请检查代理、DNS、TLS 证书和防火墙。调试日志包含网络错误码与请求耗时。");
+    case Error::network: return !QSslSocket::supportsSsl() ? missingTlsRuntimeMessage() : text("无法连接更新源，请检查代理、DNS、TLS 证书和防火墙。调试日志包含网络错误码与请求耗时。");
     case Error::http:
         if (result.httpStatus == 403 || result.httpStatus == 429) return text("更新源返回 HTTP %1，可能为权限限制、代理拦截或接口限流。请查看调试日志。").arg(result.httpStatus);
         if (result.httpStatus == 407) return text("代理服务器要求认证（HTTP 407），请检查系统代理设置。");

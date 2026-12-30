@@ -13,6 +13,7 @@
 #include <QPainterPath>
 #include <QPushButton>
 #include <QResizeEvent>
+#include <QRandomGenerator>
 #include <QTextDocument>
 #include <QTextLayout>
 #include <QVBoxLayout>
@@ -220,6 +221,14 @@ private:
 };
 }
 
+QString homeGreeting(QTime localTime, int variation) {
+    if (variation == 3) return QStringLiteral("做些什么？");
+    if (variation == 4) return QStringLiteral("开始新的创作？");
+    const int hour = localTime.hour();
+    return hour >= 5 && hour < 11 ? QStringLiteral("早上好") :
+        hour >= 11 && hour < 17 ? QStringLiteral("中午好") : QStringLiteral("晚上好");
+}
+
 HomePage::HomePage(QWidget* parent, std::function<void(int)> navigate,
                    std::function<void(const QString&)> openFile)
     : QWidget(parent), openFile_(std::move(openFile)) {
@@ -243,7 +252,15 @@ HomePage::HomePage(QWidget* parent, std::function<void(int)> navigate,
     mark->setFixedSize(58,58);
     mark->setPixmap(theme::appIcon().pixmap(QSize(58,58), devicePixelRatioF()));
     brand->addWidget(mark);
-    auto* title = new QLabel(QStringLiteral("FFmpeg++"), body_);
+    greetingVariation_ = QRandomGenerator::global()->bounded(5);
+    auto* title = new QLabel(body_);
+    greeting_ = title;
+    setLocalizedText(title, homeGreeting(QTime::currentTime(), greetingVariation_));
+    title->setWordWrap(true);
+    auto titlePolicy = title->sizePolicy();
+    titlePolicy.setHorizontalPolicy(QSizePolicy::Ignored);
+    titlePolicy.setHeightForWidth(true);
+    title->setSizePolicy(titlePolicy);
     title->setObjectName("home_brand");
     auto font = title->font();
     font.setPointSizeF(30);
@@ -262,7 +279,7 @@ HomePage::HomePage(QWidget* parent, std::function<void(int)> navigate,
     auto* recentLabel = new QLabel(QStringLiteral("最近文件"), body_);
     recentLabel->setProperty("role", "heading");
     header->addWidget(recentLabel, 1);
-    auto* browse = new QPushButton(theme::icon(theme::Icon::Open), QStringLiteral("打开…"), body_);
+    auto* browse = new QPushButton(theme::icon(theme::Icon::Open), QStringLiteral("打开"), body_);
     browse->setObjectName("home_open");
     browse->setCursor(Qt::PointingHandCursor);
     connect(browse, &QPushButton::clicked, this, [this] { openFile_({}); });
@@ -301,6 +318,7 @@ void HomePage::resizeEvent(QResizeEvent* event) {
 }
 
 void HomePage::refreshRecent() {
+    setLocalizedText(greeting_, homeGreeting(QTime::currentTime(), greetingVariation_));
     visibleCount_ = height() < 530 ? 3 : 4;
     while (auto* item = recent_->takeAt(0)) {
         item->widget()->hide();

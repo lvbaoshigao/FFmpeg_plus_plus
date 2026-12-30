@@ -61,6 +61,9 @@
 #include <QVBoxLayout>
 #include <QtConcurrentRun>
 
+#include <atomic>
+#include <QImageIOHandler>
+#include <QElapsedTimer>
 #include <algorithm>
 #include <cmath>
 #include <map>
@@ -1626,12 +1629,14 @@ private:
         request_ = std::make_shared<RuntimeRequestContext>();
         const auto context = request_;
         running_ = true;
+        setProperty("ffmpegpp.keepResident", true);
         saveRecords(); render();
         auto* watcher = new QFutureWatcher<std::vector<Json>>(this);
         connect(watcher, &QFutureWatcher<std::vector<Json>>::finished, this, [this, watcher, context, ids] {
             const auto replies = watcher->result();
             watcher->deleteLater();
             running_ = false;
+            setProperty("ffmpegpp.keepResident", false);
             request_.reset();
             if (!context->cancelled()) for (qsizetype index = 0; index < ids.size(); ++index) {
                 auto found = std::ranges::find_if(records_, [&](const auto& record) { return record.id == ids[index]; });

@@ -371,8 +371,8 @@ public:
         body->addWidget(status_);
         auto* actions = panel(body, QStringLiteral("configuration_actions"), QStringLiteral("从文件开始"),
                               QStringLiteral("JSON 保存可编辑的节点图；FPPX 使用现有导入流程。恢复草稿后仍需正式保存。"));
-        open_ = button(QStringLiteral("打开配置…"), theme::Icon::Open, actions->parentWidget(), QStringLiteral("configuration_open"), true);
-        import_ = button(QStringLiteral("导入 FPPX…"), theme::Icon::Import, actions->parentWidget(), QStringLiteral("configuration_import"));
+        open_ = button(QStringLiteral("打开配置"), theme::Icon::Open, actions->parentWidget(), QStringLiteral("configuration_open"), true);
+        import_ = button(QStringLiteral("导入 FPPX"), theme::Icon::Import, actions->parentWidget(), QStringLiteral("configuration_import"));
         restore_ = button(QStringLiteral("恢复上次草稿"), theme::Icon::Clock, actions->parentWidget(), QStringLiteral("configuration_restore_draft"));
         // Let the final commands wrap below the leading pair when the translated
         // labels no longer fit. The scroll area accounts for the extra row.
@@ -1194,6 +1194,11 @@ public:
         setAccessibleName(QStringLiteral("设置"));
         auto* body = pageBody(this, QStringLiteral("设置"), {});
         body_ = body;
+        searchHighlight_ = new QFrame(viewport());
+        searchHighlight_->setObjectName("settings_search_highlight");
+        searchHighlight_->setAttribute(Qt::WA_TransparentForMouseEvents);
+        searchHighlight_->hide();
+        connect(verticalScrollBar(), &QScrollBar::valueChanged, this, [this] { updateSearchHighlight(); });
         search_ = new QLineEdit(body->parentWidget());
         search_->setObjectName(QStringLiteral("settings_search"));
         search_->setAccessibleName(QStringLiteral("搜索设置"));
@@ -1210,12 +1215,16 @@ public:
             section_->addItem(localize(QString::fromUtf8(item.second)), QString::fromLatin1(item.first));
         body->addWidget(section_);
         section_->hide();
-        connect(search_, &QLineEdit::textChanged, this, [this] { filterSections(); });
+        connect(search_, &QLineEdit::textChanged, this, [this] { preferredSearchPanel_.clear(); filterSections(); });
         connect(section_, &QComboBox::currentIndexChanged, this, [this] {
             filterSections();
             verticalScrollBar()->setValue(0);
-            QTimer::singleShot(0, this, [this] { verticalScrollBar()->setValue(0); });
-            theme::reveal(viewport());
+            QTimer::singleShot(0, this, [this] {
+                // Finish visibility and scrollbar layout before taking the entrance snapshot.
+                if (widget()->layout()) widget()->layout()->activate();
+                verticalScrollBar()->setValue(0);
+                theme::reveal(viewport());
+            });
         });
         auto* appearance = panel(body, QStringLiteral("settings_appearance_panel"), QStringLiteral("界面"),
                                  QStringLiteral("莫奈根据启动时的系统强调色或所选颜色为窗口、菜单和面板配色。画布背景可单独设置。"));
@@ -1409,6 +1418,12 @@ public:
         });
         if (qApp) qApp->installEventFilter(this);
         refresh();
+        prepareSettingsSearch(this);
+        filterSections();
+    }
+
+    void locateSearchResult(const QString& panelId) {
+        preferredSearchPanel_ = panelId;
         filterSections();
     }
 
@@ -1434,6 +1449,23 @@ protected:
     }
 
 private:
+    void updateSearchHighlight() {
+        if (!searchHighlight_) return;
+        if (!searchTarget_ || search_->text().trimmed().isEmpty() || !searchTarget_->isVisibleTo(widget())) {
+            searchHighlight_->hide(); return;
+        }
+        QRect area(searchTarget_->mapTo(viewport(), QPoint()), searchTarget_->size());
+        area = area.adjusted(-4,-3,4,3).intersected(viewport()->rect());
+        if (area.isEmpty()) { searchHighlight_->hide(); return; }
+        const auto color = palette().color(QPalette::Link);
+        const auto style = QStringLiteral("QFrame { border: 1px solid rgba(%1,%2,%3,135); border-radius: 8px; background: rgba(%1,%2,%3,16); }")
+            .arg(color.red()).arg(color.green()).arg(color.blue());
+        if (searchHighlight_->styleSheet() != style) searchHighlight_->setStyleSheet(style);
+        searchHighlight_->setGeometry(area);
+        searchHighlight_->raise();
+        searchHighlight_->show();
+    }
+
     void trackSection(QWidget* widget, const char* category) {
         sections_.push_back({widget, QString::fromLatin1(category)});
         // Capture only static search metadata. Never index user edits, provider
@@ -1452,7 +1484,7 @@ private:
         QList<QPair<int, QWidget*>> ranked;
         for (const auto& entry : sections_) {
             const int score = filterSettingsPanel(entry.widget, query);
-            const bool visible = score >= 0 && (selected == QStringLiteral("all") || selected == entry.category);
+            const bool visible = score >= 0 && (!query.isEmpty() || selected == QStringLiteral("all") || selected == entry.category);
             entry.widget->setVisible(visible);
             entry.widget->setProperty("settingsSearchScore", score);
             entry.widget->setProperty("settingsSearchQuery", visible ? query : QString());
@@ -1467,6 +1499,24 @@ private:
             ++position;
         }
         if (empty_) empty_->setVisible(ranked.isEmpty());
+        searchTarget_.clear();
+        if (!query.isEmpty() && !ranked.isEmpty()) {
+            auto* best = ranked.first().second;
+            if (!preferredSearchPanel_.isEmpty()) {
+                auto* preferred = findChild<QWidget*>(preferredSearchPanel_);
+                if (preferred && preferred->isVisibleTo(widget())) best = preferred;
+            }
+            searchTarget_ = qobject_cast<QWidget*>(best->property("settingsSearchTarget").value<QObject*>());
+            if (!searchTarget_) {
+                const auto titles = best->findChildren<QLabel*>("panel_heading");
+                searchTarget_ = titles.isEmpty() ? best : titles.first();
+            }
+        }
+        QTimer::singleShot(0, this, [this, query] {
+            if (search_->text().simplified() != query) return;
+            if (searchTarget_) ensureWidgetVisible(searchTarget_, 12, 48);
+            updateSearchHighlight();
+        });
     }
 
     void persist(const char* key, const QVariant& value) {
@@ -1654,6 +1704,9 @@ private:
     QWidget* colorRows_ = nullptr;
     QPushButton* primary_ = nullptr;
     QPushButton* secondary_ = nullptr;
+    QString preferredSearchPanel_;
+    QPointer<QWidget> searchTarget_;
+    QFrame* searchHighlight_ = nullptr;
     QComboBox* canvasBackground_ = nullptr;
     QCheckBox* grid_ = nullptr;
     QComboBox* gridStyle_ = nullptr;
@@ -1791,6 +1844,10 @@ QWidget* createSettingsPage(EditorWorkspace* editor, QWidget* parent, TaskQueue*
         collapsed = collapsed || wrapper->width() - expandedWidth < contentMinimum;
         collapseButton->setFixedHeight(rowHeight);
         const int targetWidth = collapsed ? kSidebarCollapsedWidth : expandedWidth;
+        const QString presentation = QString::number(targetWidth) + '/' + QString::number(rowHeight) + '/' +
+            categories->font().key() + '/' + section->itemText(0);
+        if (sidebar->property("settingsSidebarPresentation").toString() == presentation) return;
+        sidebar->setProperty("settingsSidebarPresentation", presentation);
         if (sidebar->property("settingsPanelTargetWidth").toInt() != targetWidth) {
             sidebar->setProperty("settingsPanelTargetWidth", targetWidth);
             sidebar->setPanelWidth(targetWidth, animate);
@@ -1837,6 +1894,10 @@ QWidget* createSettingsPage(EditorWorkspace* editor, QWidget* parent, TaskQueue*
     return wrapper;
 }
 
+void locateSettingsSearchResult(QWidget* page, const QString& panelId) {
+    if (auto* settings = dynamic_cast<SettingsPage*>(page)) settings->locateSearchResult(panelId);
+}
+
 QWidget* createLogPage(EditorWorkspace* editor, QWidget* parent, std::function<void()> openSettings) {
     return new LogPage(editor, parent, std::move(openSettings));
 }
@@ -1844,13 +1905,13 @@ QWidget* createLogPage(EditorWorkspace* editor, QWidget* parent, std::function<v
 const QHash<QString, QString>& shellTranslations() {
     static const QHash<QString, QString> entries{
         {QStringLiteral("配置"), QStringLiteral("Presets")},
-        {QStringLiteral("任务…"), QStringLiteral("Task…")},
-        {QStringLiteral("打开项目…"), QStringLiteral("Open project…")},
+        {QStringLiteral("任务"), QStringLiteral("Task")},
+        {QStringLiteral("打开项目"), QStringLiteral("Open project")},
         {QStringLiteral("导入媒体与管理队列"), QStringLiteral("Import files and manage the queue")},
         {QStringLiteral("管理节点图与模板"), QStringLiteral("Manage graphs and templates")},
         {QStringLiteral("音视频处理与节点编辑"), QStringLiteral("Media processing and node editing")},
         {QStringLiteral("最近文件"), QStringLiteral("Recent files")},
-        {QStringLiteral("打开…"), QStringLiteral("Open…")},
+        {QStringLiteral("打开"), QStringLiteral("Open")},
         {QStringLiteral("打开或保存节点项目后，最近文件会显示在这里。"), QStringLiteral("Projects you open or save will appear here.")},
         {QStringLiteral("返回首页"), QStringLiteral("Back to home")},
         {QStringLiteral("显示侧边栏"), QStringLiteral("Show sidebar")},
@@ -1875,7 +1936,7 @@ const QHash<QString, QString>& shellTranslations() {
         {QStringLiteral("主工具栏"), QStringLiteral("Main toolbar")},
         {QStringLiteral("AI 助手"), QStringLiteral("AI assistant")},
         {QStringLiteral("显示逻辑线与门"), QStringLiteral("Show logic connections and gates")},
-        {QStringLiteral("新建媒体容器…"), QStringLiteral("New media container…")},
+        {QStringLiteral("新建媒体容器"), QStringLiteral("New media container")},
         {QStringLiteral("选择容器源文件（按编号顺序）"), QStringLiteral("Select container sources in order")},
         {QStringLiteral("对齐与布局"), QStringLiteral("Alignment and layout")},
         {QStringLiteral("左对齐"), QStringLiteral("Align left")},
@@ -1899,8 +1960,8 @@ const QHash<QString, QString>& shellTranslations() {
         {QStringLiteral("配置操作结果"), QStringLiteral("Configuration result")},
         {QStringLiteral("从文件开始"), QStringLiteral("Open a file")},
         {QStringLiteral("JSON 保存可编辑的节点图；FPPX 使用现有导入流程。恢复草稿后仍需正式保存。"), QStringLiteral("Open editable JSON graphs or import FPPX. Save recovered drafts as documents to keep them.")},
-        {QStringLiteral("打开配置…"), QStringLiteral("Open configuration…")},
-        {QStringLiteral("导入 FPPX…"), QStringLiteral("Import FPPX file…")},
+        {QStringLiteral("打开配置"), QStringLiteral("Open configuration")},
+        {QStringLiteral("导入 FPPX"), QStringLiteral("Import FPPX file")},
         {QStringLiteral("可复用的流程模板"), QStringLiteral("Reusable flow templates")},
         {QStringLiteral("把当前节点图另存为命名模板。模板不包含素材路径，可复制后重复使用；应用到任务会写回当前素材的独立方案。"), QStringLiteral("Save a named copy of the graph without media paths. Applying a template to a task saves it as the current item's plan.")},
         {QStringLiteral("新模板名称"), QStringLiteral("New template name")},

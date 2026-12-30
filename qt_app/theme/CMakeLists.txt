@@ -7,6 +7,13 @@ qt_add_resources(ffmpegpp_theme ffmpegpp_theme_app_icon
     FILES
         ../../docs/public/images/app-icon.png
         tabler/LICENSE
+        tabler/outline/logic-and.svg
+        tabler/outline/logic-or.svg
+        tabler/outline/logic-not.svg
+        tabler/outline/logic-nand.svg
+        tabler/outline/logic-nor.svg
+        tabler/outline/logic-xor.svg
+        tabler/outline/logic-xnor.svg
         tabler/outline/adjustments-horizontal.svg
         tabler/outline/building-store.svg
         tabler/outline/cards.svg

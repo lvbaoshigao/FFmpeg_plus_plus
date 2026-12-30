@@ -28,7 +28,8 @@ def verify_bundle(bundle: Path, *, arch: str, smoke: bool, baseline: str | None 
     executable = bundle / "bin/ffmpegpp_qt"
     backend = bundle / "lib/ffmpegpp/libffmpegpp.so"
     platforms = bundle / "lib/ffmpegpp/qt/plugins/platforms"
-    required = (executable, backend, bundle / "bin/qt.conf", platforms / "libqoffscreen.so", platforms / "libqxcb.so")
+    tls = bundle / "lib/ffmpegpp/qt/plugins/tls/libqopensslbackend.so"
+    required = (tls, executable, backend, bundle / "bin/qt.conf", platforms / "libqoffscreen.so", platforms / "libqxcb.so")
     for path in required:
         if not path.is_file():
             raise FileNotFoundError(f"Qt installation is missing {path}")
@@ -39,7 +40,7 @@ def verify_bundle(bundle: Path, *, arch: str, smoke: bool, baseline: str | None 
         env.pop(key, None)
     env["LD_LIBRARY_PATH"] = str(bundle / "lib/ffmpegpp")
     env["QT_QPA_PLATFORM"] = "offscreen"
-    for path in (executable, backend, *sorted(platforms.glob("*.so"))):
+    for path in (executable, backend, *sorted(platforms.glob("*.so")), tls):
         if _elf_machine(path) != EXPECTED_MACHINES[arch]:
             raise ValueError(f"wrong ELF architecture: {path}")
         deps = subprocess.run(["ldd", str(path)], env=env, capture_output=True, text=True, check=True)
@@ -57,7 +58,7 @@ def verify_bundle(bundle: Path, *, arch: str, smoke: bool, baseline: str | None 
         check_library(backend, load=True, baseline=baseline)
     if smoke:
         smoke_library(backend)
-        for option in ("--backend-check", "--smoke-exit"):
+        for option in ("--network-check", "--backend-check", "--smoke-exit"):
             result = subprocess.run([str(executable), option], env=env, capture_output=True, text=True, timeout=15)
             if result.returncode:
                 raise RuntimeError(f"Qt {option} failed: {result.stdout} {result.stderr}")

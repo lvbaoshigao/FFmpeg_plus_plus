@@ -12,6 +12,7 @@ class QListWidget;
 class QNetworkAccessManager;
 class QStackedWidget;
 class QDockWidget;
+class QTimer;
 
 namespace ffmpegpp::theme { class Sidebar; }
 
@@ -51,11 +52,12 @@ private:
     void updateEditorZoom(double scale);
     void showReadyStatus();
     void updateEditingMode();
+    void ensureQuickModePage();
     void openConfiguredEditor();
     void openQuickConfiguredEditor();
     void enqueueEditorGraph(EditorWorkspace* workspace);
     void ensureRoute(int index);
-    void trimRouteCache(int activeIndex);
+    void trimRouteCache(int activeIndex, bool releaseInactive = false);
     void updateEditorLayout();
     bool quickEditorActive() const;
     QWidget* makeEditorPage();
@@ -70,7 +72,8 @@ private:
     QDockWidget* aiDock_ = nullptr;
     QPointer<QLineEdit> settingsSearch_;
     QPointer<QLineEdit> extensionSearch_;
-    QWidget* settingsWindow_ = nullptr;
+    QPointer<QWidget> settingsWindow_;
+    QTimer* idleCleanup_ = nullptr;
     QWidget* settingsOrigin_ = nullptr;
     HomePage* home_ = nullptr;
     theme::Sidebar* navigationPane_ = nullptr;

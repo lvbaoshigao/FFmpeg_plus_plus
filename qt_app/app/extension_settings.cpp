@@ -4,6 +4,7 @@
 #include "combo_row.h"
 #include "material_switch.h"
 #include "maintenance_settings.h"
+#include "network_runtime.h"
 #include "extension_settings.h"
 #include "credential_store.h"
 #include "general_settings.h"
@@ -920,6 +921,7 @@ struct ExtensionService::State {
         https(initial.toString(QUrl::FullyEncoded)); validToken(credential);
         require(credential.isEmpty() || initial.host() == QStringLiteral("api.github.com"), QStringLiteral("凭据只允许发送给 GitHub API。"));
         require(manager, QStringLiteral("网络服务已关闭。"));
+        if (redirects == 0) logRequest(networkRuntimeSummary());
         if (!elapsed) { elapsed = std::make_shared<QElapsedTimer>(); elapsed->start(); }
         const auto left = limits.requestTimeoutMs - elapsed->elapsed(); require(left > 0, QStringLiteral("插件源请求超时。"));
         QStringList proxyRoutes;
@@ -984,12 +986,16 @@ struct ExtensionService::State {
                     if (numeric) detail += QStringLiteral(" %1=%2").arg(QString::fromLatin1(header)).arg(value);
                 }
                 logRequest(detail, status >= 400 || (networkError != QNetworkReply::NoError && !status));
+                if (networkError != QNetworkReply::NoError && !status)
+                    logRequest(QStringLiteral("Network detail · ") + current->errorString().left(512), true);
                 bool declared = false; const auto length = current->header(QNetworkRequest::ContentLengthHeader).toLongLong(&declared);
                 QObject::disconnect(current, nullptr, owner, nullptr); timer.stop(); reply.clear(); current->deleteLater();
                 if (status == 301 || status == 302 || status == 303 || status == 307 || status == 308) {
                     require(credential.isEmpty() && redirects < 3 && !target.isEmpty(), QStringLiteral("拒绝凭据重定向或过多重定向。"));
                     request(initial.resolved(target), maximum, {}, accept, std::move(callback), redirects + 1, elapsed); return;
                 }
+                if (!status && networkError != QNetworkReply::NoError && !QSslSocket::supportsSsl())
+                    fail(missingTlsRuntimeMessage());
                 require(status != 0 && (networkError == QNetworkReply::NoError || status >= 400),
                     QStringLiteral("插件源网络请求失败：%1（错误码 %2）。请查看请求日志，检查代理、DNS 或 TLS 证书。 / Source connection failed: %1 (%2). See request logs.").arg(connectionError(networkError)).arg(int(networkError)));
                 if (status == 200 && declared) require(length == bytes->size(), QStringLiteral("插件源响应不完整。"));
@@ -1395,6 +1401,10 @@ QWidget* createExtensionPage(QWidget* parent, std::function<void(const QString&)
 }
 void openExtensionQuery(QWidget* page, const QString& query) {
     if (auto* browser = dynamic_cast<ExtensionBrowser*>(page)) browser->openQuery(query);
+}
+QStringList extensionCompletionNames(QWidget* page) {
+    if (auto* browser = dynamic_cast<ExtensionBrowser*>(page)) return browser->completionNames();
+    return {};
 }
 QLineEdit* extensionSearchField(QWidget* page) {
     if (auto* browser = dynamic_cast<ExtensionBrowser*>(page)) return browser->searchField();

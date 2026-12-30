@@ -177,6 +177,8 @@ namespace ffmpegpp::app {
                                             QNetworkAccessManager* manager = nullptr);
 // Call from QMenu::aboutToShow with the live extension page. No requests are made.
 void openExtensionQuery(QWidget* page, const QString& query);
+// Names from an already loaded catalog. This never connects to a source.
+[[nodiscard]] QStringList extensionCompletionNames(QWidget* page);
 // Remains valid when the embedding shell moves the field into its caption.
 [[nodiscard]] QLineEdit* extensionSearchField(QWidget* page);
 [[nodiscard]] QString configuredPluginRoot();

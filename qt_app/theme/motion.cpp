@@ -22,15 +22,13 @@ private:
     void draw(QPainter* painter) override {
         QPoint offset;
         QPixmap source;
-        if (popup_) {
-            // Freeze the popup artwork for its short entrance. Animating the
-            // cached pixmap avoids repainting delegates and relaying out rows.
-            if (snapshot_.isNull()) snapshot_ = sourcePixmap(Qt::LogicalCoordinates, &snapshotOffset_, NoPad);
-            source = snapshot_;
-            offset = snapshotOffset_;
-        } else source = sourcePixmap(Qt::LogicalCoordinates, &offset, NoPad);
+        // Render complex settings trees and popup delegates once per entrance.
+        if (snapshot_.isNull()) snapshot_ = sourcePixmap(Qt::LogicalCoordinates, &snapshotOffset_, NoPad);
+        source = snapshot_;
+        offset = snapshotOffset_;
         const auto remaining = 1. - motion_->valueOr(1.);
         painter->save();
+        painter->setRenderHint(QPainter::SmoothPixmapTransform);
         if (popup_) {
             const auto scale = 1. - .08 * remaining;
             const auto bounds = sourceBoundingRect();
@@ -105,8 +103,15 @@ void Motion::updateState(State now, State before) {
 }
 
 bool Motion::eventFilter(QObject* watched, QEvent* event) {
-    if ((watched == parent() && event->type() == QEvent::Hide) ||
-        (watched == qApp && event->type() == QEvent::DynamicPropertyChange &&
+    const auto type = event->type();
+    auto* widget = static_cast<QWidget*>(parent());
+    auto* target = qobject_cast<QWidget*>(watched);
+    const bool interaction = type == QEvent::MouseButtonPress || type == QEvent::KeyPress ||
+                             type == QEvent::Wheel || type == QEvent::InputMethod;
+    if ((watched == widget && (type == QEvent::Hide || (type == QEvent::Resize && objectName() == "entrance"))) ||
+        (interaction && objectName() == "entrance" && target &&
+         (target == widget || widget->isAncestorOf(target))) ||
+        (watched == qApp && type == QEvent::DynamicPropertyChange &&
          static_cast<QDynamicPropertyChangeEvent*>(event)->propertyName() == preference && reduced()))
         setCurrentTime(duration());
     return false;

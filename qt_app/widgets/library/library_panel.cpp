@@ -220,8 +220,19 @@ public:
         const QFontMetrics titleMetrics(titleFont);
         const QFontMetrics metrics(itemOption.font);
         const int iconSize = metrics.height() + 4;
-        if (view_->viewMode() == QListView::ListMode)
-            return {0, qMax(iconSize, titleMetrics.height() + metrics.height() + 6) + 16};
+        if (view_->viewMode() == QListView::ListMode) {
+            int width = qMax(1, view_->viewport()->width() - view_->spacing() * 2 - iconSize - 30);
+            if (index.data(entryFavoriteRole).toBool()) {
+                const int badge = metrics.horizontalAdvance(englishUi() ? QStringLiteral("Favorite") : QStringLiteral("收藏")) + 12;
+                if (width > badge * 2 + 8) width -= badge + 8;
+            }
+            const auto title = titleMetrics.boundingRect(QRect(0, 0, width, 100000),
+                Qt::TextWordWrap | Qt::TextWrapAnywhere, index.data(entryLabelRole).toString());
+            const auto description = metrics.boundingRect(QRect(0, 0,
+                qMax(1, view_->viewport()->width() - view_->spacing() * 2 - iconSize - 30), 100000),
+                Qt::TextWordWrap | Qt::TextWrapAnywhere, index.data(entryDescriptionRole).toString());
+            return {0, qMax(iconSize, title.height() + description.height() + 6) + 16};
+        }
 
         const int badgeWidth = index.data(entryFavoriteRole).toBool()
             ? metrics.horizontalAdvance(QStringLiteral("★")) + 8 : 0;
@@ -230,7 +241,10 @@ public:
         // IconMode must bound even unbroken plugin names to the current viewport.
         const int availableWidth = qMax(1, view_->viewport()->width() - view_->spacing() * 2);
         const int maximumWidth = qMin(availableWidth, metrics.height() * 14);
-        return {qMin(naturalWidth, maximumWidth), qMax(iconSize, titleMetrics.height()) + 16};
+        const int width = qMin(naturalWidth, maximumWidth);
+        const auto title = titleMetrics.boundingRect(QRect(0, 0, qMax(1, width - iconSize - 30 - badgeWidth), 100000),
+            Qt::TextWordWrap | Qt::TextWrapAnywhere, index.data(entryLabelRole).toString());
+        return {width, qMax(iconSize, title.height()) + 16};
     }
 
     void paint(QPainter* painter, const QStyleOptionViewItem& option,
@@ -272,7 +286,7 @@ public:
         auto titleFont = itemOption.font;
         titleFont.setWeight(QFont::DemiBold);
         const QFontMetrics titleMetrics(titleFont);
-        QRect titleRect(content.left(), traditional ? content.center().y() - titleMetrics.height() / 2 : content.top(),
+        QRect titleRect(content.left(), content.top(),
                         content.width(), titleMetrics.height());
         if (index.data(entryFavoriteRole).toBool()) {
             const auto badge = traditional ? QStringLiteral("★")
@@ -294,18 +308,22 @@ public:
                 titleRect.setRight(badgeRect.left() - 8);
             }
         }
+        titleRect.setHeight(titleMetrics.boundingRect(QRect(0, 0, qMax(1, titleRect.width()), 100000),
+            Qt::TextWordWrap | Qt::TextWrapAnywhere, index.data(entryLabelRole).toString()).height());
+        if (traditional) titleRect.moveTop(content.center().y() - titleRect.height() / 2);
         painter->setFont(titleFont);
         painter->setPen(selected ? accent : foreground);
         painter->drawText(QStyle::visualRect(option.direction, option.rect, titleRect),
-                          Qt::AlignLeading | Qt::AlignVCenter,
-                          titleMetrics.elidedText(index.data(entryLabelRole).toString(), Qt::ElideRight, titleRect.width()));
+                          Qt::AlignLeading | Qt::AlignTop | Qt::TextWordWrap | Qt::TextWrapAnywhere,
+                          index.data(entryLabelRole).toString());
         if (!traditional) {
-            const QRect descriptionRect(content.left(), titleRect.bottom() + 4, content.width(), metrics.height());
+            const QRect descriptionRect(content.left(), titleRect.bottom() + 4, content.width(),
+                                        content.bottom() - titleRect.bottom() - 4);
             painter->setFont(itemOption.font);
             painter->setPen(secondary);
             painter->drawText(QStyle::visualRect(option.direction, option.rect, descriptionRect),
-                              Qt::AlignLeading | Qt::AlignVCenter,
-                              metrics.elidedText(index.data(entryDescriptionRole).toString(), Qt::ElideRight, descriptionRect.width()));
+                              Qt::AlignLeading | Qt::AlignTop | Qt::TextWordWrap | Qt::TextWrapAnywhere,
+                              index.data(entryDescriptionRole).toString());
         }
         painter->restore();
     }
@@ -587,7 +605,7 @@ QVector<NodeLibraryEntry> NodeLibraryPanel::makeBuiltinEntries() const {
         const auto name = QString::fromStdString(model::logicGateName(*descriptor.gateType));
         const auto key = QStringLiteral("gate:") + name;
         result.push_back({key, key, gateLabel(*descriptor.gateType), gateEnglish(*descriptor.gateType), descriptionFor(key), "control",
-                          {{QStringLiteral("gate_type"), name}}, categoryIcon("control")});
+                          {{QStringLiteral("gate_type"), name}}, theme::logicGateIcon(name)});
     }
     for (const auto& descriptor : model::NodeCatalog::logicBlocks()) {
         if (!descriptor.blockType || *descriptor.blockType == LogicBlockType::unknown) continue;
@@ -646,7 +664,7 @@ void NodeLibraryPanel::setElementLayout(ElementLayout layout) {
     list_->setDefaultDropAction(Qt::CopyAction);
     list_->setResizeMode(QListView::Adjust);
     list_->setGridSize({});
-    list_->setUniformItemSizes(!traditional);
+    list_->setUniformItemSizes(false);
     list_->setWordWrap(false);
     list_->setSpacing(3);
     // Keep the model/items, selection, generic-media choice and request identities.

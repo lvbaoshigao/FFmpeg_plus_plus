@@ -282,3 +282,9 @@ test_*
 /qt_app/**/test-results/
 /qt_app/**/reports/
 /screenshots/
+
+# Desktop packaging sources and their regression tests.
+!/build/desktop_optimizations.cmake
+!/build/desktop_payload.py
+!/build/test_desktop_payload.py
+!/build/test_desktop_optimizations.py

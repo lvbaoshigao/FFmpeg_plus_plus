@@ -394,7 +394,7 @@ void EditorWorkspace::contextMenu(QPointF world,QPoint global) {
     // for a block header or connection scoped to the object under the cursor.
     if (!block.isEmpty()) {
         if (documentReadOnly()) return;
-        menu.addAction(QStringLiteral("编辑逻辑块…"),this,[this,block]{editBlock(block);});
+        menu.addAction(QStringLiteral("编辑逻辑块"),this,[this,block]{editBlock(block);});
         menu.addAction(QStringLiteral("折叠 / 展开逻辑块"),this,[this,block]{(void)commands_.edit([&](auto& g){for(auto& b:g.logicBlocks)if(qs(b.id)==block)(void)logic::LogicBlockController::setCollapsed(b,!logic::LogicBlockController::isCollapsed(b));});});
         menu.addAction(QStringLiteral("删除块框（保留成员）"),this,[this,block]{(void)commands_.edit([&](auto& g){(void)logic::LogicBlockController::removeFromGraph(g,block.toStdString());});});
     } else if (!edge.isEmpty()) {

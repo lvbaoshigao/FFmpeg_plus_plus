@@ -56,7 +56,7 @@ struct Translation { const char* zh; const char* en; };
 // Only known UI labels are translated. User input, paths, and graph data are not.
 constexpr auto dictionary = std::to_array<Translation>({
     {"插件安装位置", "Plugin installation folder"},
-    {"插件设置…", "Plugin settings…"},
+    {"插件设置", "Plugin settings"},
     {"复制完整文本", "Copy full text"},
     {"更改目录", "Change folder"},
     {"选择插件安装目录", "Choose plugin folder"},
@@ -200,6 +200,9 @@ constexpr auto dictionary = std::to_array<Translation>({
     {"无法写入日志：目录不可用或包含符号链接。内存日志仍可查看。", "The folder is unavailable or contains symbolic links. In-memory logs remain available."},
     {"版本信息", "Version information"}, {"检查更新", "Check for updates"},
     {"搜索文件、设置和插件", "Search files, settings and plugins"},
+    {"搜索任务、节点配置、日志和设置", "Search tasks, graphs, logs and settings"},
+    {"早上好", "Good morning"}, {"中午好", "Good afternoon"}, {"晚上好", "Good evening"},
+    {"做些什么？", "What shall we do?"}, {"开始新的创作？", "Start something new?"},
     {"管理插件、主题和语言包", "Manage plugins, themes and language packs"},
     {"开发构建（未设置发行版本）", "Development build (no release version)"},
     {"FFmpeg++ Qt 桌面版 · %1\nQt %2 · %3 / %4", "FFmpeg++ Qt desktop · %1\nQt %2 · %3 / %4"},
@@ -399,10 +402,10 @@ constexpr auto dictionary = std::to_array<Translation>({
     {"关闭标签", "Close tab"},
     {"关闭其他标签", "Close other tabs"},
     {"关闭右侧标签", "Close tabs to the right"},
-    {"打开…", "Open…"},
-    {"另存为…", "Save as…"},
-    {"导入 FPPX…", "Import FPPX…"},
-    {"导出 FPPX…", "Export FPPX…"},
+    {"打开", "Open"},
+    {"另存为", "Save as"},
+    {"导入 FPPX", "Import FPPX"},
+    {"导出 FPPX", "Export FPPX"},
     {"隐藏编辑器窗口", "Hide editor window"},
     {"显示属性面板", "Show properties"},
     {"显示节点库", "Show node library"},
@@ -410,7 +413,7 @@ constexpr auto dictionary = std::to_array<Translation>({
     {"编辑属性", "Edit properties"},
     {"从选区创建逻辑块", "Create logic block from selection"},
     {"在此处粘贴", "Paste here"},
-    {"编辑逻辑块…", "Edit logic block…"},
+    {"编辑逻辑块", "Edit logic block"},
     {"折叠 / 展开逻辑块", "Collapse / expand logic block"},
     {"删除块框（保留成员）", "Remove block and keep its members"},
     {"删除连接", "Delete connection"},
@@ -430,7 +433,7 @@ constexpr auto dictionary = std::to_array<Translation>({
     {"水平分布", "Distribute horizontally"},
     {"垂直分布", "Distribute vertically"},
     {"自动布局", "Auto layout"},
-    {"新建媒体容器…", "New media container…"},
+    {"新建媒体容器", "New media container"},
     {"选择容器源文件（按编号顺序）", "Select container inputs in order"},
     {"新建", "New"}, {"打开...", "Open..."}, {"保存", "Save"},
     {"另存为...", "Save as..."}, {"导入 FPPX...", "Import FPPX..."},
@@ -448,7 +451,7 @@ constexpr auto dictionary = std::to_array<Translation>({
     {"实验性功能", "Experimental features"},
     {"关闭后隐藏插件入口和 /plugin 命令，已安装插件会保留。", "Disabling hides plugin entries and /plugin commands. Installed plugins are kept."},
     {"插件(&P)", "Plugins(&P)"}, {"插件", "Plugins"}, {"插件管理", "Plugin manager"},
-    {"绑定源文件…", "Bind source file…"}, {"绑定源文件", "Bind source file"},
+    {"绑定源文件", "Bind source file"},
     {"绑定任务源文件", "Bind task source file"}, {"校验流程", "Validate flow"},
     {"检查执行计划的节点、连线和参数（不执行媒体处理）", "Check the execution plan nodes, connections, and parameters (without processing media)"},
     {"适应画布", "Fit canvas"}, {"重置缩放", "Reset zoom"},
@@ -471,7 +474,7 @@ constexpr auto dictionary = std::to_array<Translation>({
     {"修改即时保存到当前图", "Changes apply to the current graph immediately."},
     {"更改即时保存", "Changes apply immediately"}, {"未知类型", "Unknown type"},
     {"就绪", "Ready"}, {"未命名图文档", "Untitled graph document"},
-    {"未命名流程", "Untitled flow"}, {"查看完整结果…", "View full result…"},
+    {"未命名流程", "Untitled flow"}, {"查看完整结果", "View full result"},
     {"完整操作结果", "Full operation result"},
     {"双击节点库添加节点 · 拖动端口连接 · 右键平移 · 滚轮缩放", "Double-click the node library to add · Drag ports to connect · Right-drag to pan · Scroll to zoom"},
     {"%1 个节点  /  %2 条连线", "%1 nodes  /  %2 connections"},
@@ -485,7 +488,7 @@ constexpr auto dictionary = std::to_array<Translation>({
     {"启用并校验已有安装目录…", "Enable and validate installed directory…"},
     {"选择已有插件安装根", "Select plugin installation root"},
     {"刷新当前启用目录", "Refresh enabled directory"}, {"停用插件", "Disable plugins"},
-    {"恢复上次自动草稿…", "Restore last autosaved draft…"},
+    {"恢复上次自动草稿", "Restore last autosaved draft"},
     {"Qt 6 桌面节点编辑器\n创建处理流程，配置媒体参数，保存或交换 FPPX 方案。", "Qt 6 desktop node editor\nCreate processing flows, configure media parameters, and save or exchange FPPX plans."},
     {"调整编辑器显示、动态效果与本地草稿。偏好会保存在当前设备。", "Adjust editor display, motion, and local drafts. Preferences are saved on this device."},
     {"编辑器", "Editor"}, {"界面", "Interface"}, {"本地草稿", "Local drafts"},
@@ -695,7 +698,7 @@ constexpr auto dictionary = std::to_array<Translation>({
     {" · 未完成", " · Incomplete"},
     {"正在根据标题提示词生成会话标题…", "Generating a conversation title from the title prompt…"},
     {"插件市场", "Plugin marketplace"},
-    {"添加源…", "Add source…"},
+    {"添加源…", "Add source"},
     {"删除源", "Delete source"},
     {"读取所选源索引", "Load selected source index"},
     {"恢复添加源警告", "Restore source warning"},
@@ -1355,6 +1358,13 @@ bool setNoPreload(bool disabled) {
 }
 
 QString localize(const QString& text) { return translated(text, applicationLanguage()); }
+
+QString builtInUiVocabulary(const QString& text) {
+    const auto source = canonicalSource(text);
+    const auto found = translations().constFind(source);
+    if (found == translations().cend()) return {};
+    return source + ' ' + found.value() + ' ' + localize(source);
+}
 
 QString localizedText(const QString& source, const QStringList& arguments) { return renderTemplate(source, arguments); }
 

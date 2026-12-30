@@ -28,6 +28,8 @@ struct SettingsSearchHit {
 // Uses only the static panel index. No settings widgets need to exist.
 [[nodiscard]] QList<SettingsSearchHit> searchSettingsPanels(const QString& query);
 [[nodiscard]] QString settingsPanelKeywords(const QString& panelId);
+// Capture static translated labels and fixed options once, excluding user data.
+void prepareSettingsSearch(QWidget* panel);
 // Return the best score and filter any nested groups on an existing page.
 [[nodiscard]] int filterSettingsPanel(QWidget* panel, const QString& query);
 

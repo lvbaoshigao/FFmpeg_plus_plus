@@ -6,6 +6,7 @@ from __future__ import annotations
 import argparse
 import re
 import shutil
+import stat
 import subprocess
 import tempfile
 from pathlib import Path
@@ -21,6 +22,19 @@ def _write(path: Path, content: str, mode: int | None = None) -> None:
         path.chmod(mode)
 
 
+def installed_size_kib(root: Path) -> int:
+    # Package-manager metadata uses apparent KiB, counting symlink entries
+    # themselves. Following every versioned .so link counts the same library
+    # repeatedly and substantially overstates the installed application size.
+    total = 0
+    for path in root.rglob("*"):
+        if path.relative_to(root).parts[0] == "DEBIAN":
+            continue
+        info = path.lstat()
+        total += max(1, (info.st_size + 1023) // 1024) if stat.S_ISREG(info.st_mode) else 1
+    return total
+
+
 def build_deb(bundle: Path, *, version: str, arch: str, output: Path, icon: Path | None) -> None:
     if arch not in ARCHITECTURES:
         raise ValueError(f"unsupported Linux architecture: {arch}")
@@ -28,7 +42,8 @@ def build_deb(bundle: Path, *, version: str, arch: str, output: Path, icon: Path
         raise ValueError(f"invalid Debian version: {version!r}")
     for relative in ("bin/ffmpegpp_qt", "bin/qt.conf", "lib/ffmpegpp/libffmpegpp.so",
                      "lib/ffmpegpp/qt/plugins/platforms/libqoffscreen.so",
-                     "lib/ffmpegpp/qt/plugins/platforms/libqxcb.so"):
+                     "lib/ffmpegpp/qt/plugins/platforms/libqxcb.so",
+                     "lib/ffmpegpp/qt/plugins/tls/libqopensslbackend.so"):
         if not (bundle / relative).is_file():
             raise FileNotFoundError(f"bundle is missing {relative}")
     for relative in ("bin/ffmpegpp_qt",):
@@ -44,23 +59,6 @@ def build_deb(bundle: Path, *, version: str, arch: str, output: Path, icon: Path
         root = Path(temporary) / "root"
         opt = root / "opt" / "ffmpegplusplus"
         shutil.copytree(bundle, opt, symlinks=True)
-        installed_kib = (sum(path.stat().st_size for path in opt.rglob("*") if path.is_file()) + 1023) // 1024
-        _write(
-            root / "DEBIAN" / "control",
-            f"""Package: ffmpegplusplus
-Replaces: ffmpegpp
-Breaks: ffmpegpp
-Version: {version}
-Architecture: {ARCHITECTURES[arch]}
-Maintainer: lvbaoshigao <noreply@github.com>
-Description: FFmpeg++ Qt desktop node editor
- A Qt desktop editor for media processing graphs and FPPX documents.
-Depends: libc6, libstdc++6, libgcc-s1, ffmpeg
-Section: video
-Priority: optional
-Installed-Size: {installed_kib}
-""",
-        )
         _write(
             root / "usr" / "bin" / "ffmpegplusplus",
             "#!/bin/sh\nexec /opt/ffmpegplusplus/bin/ffmpegpp_qt \"$@\"\n",
@@ -93,8 +91,25 @@ Categories=AudioVideo;Video;
         refresh = "#!/bin/sh\nset -e\nif command -v gtk-update-icon-cache >/dev/null 2>&1; then gtk-update-icon-cache -q -t -f /usr/share/icons/hicolor || true; fi\nif command -v update-desktop-database >/dev/null 2>&1; then update-desktop-database -q /usr/share/applications || true; fi\nexit 0\n"
         _write(root / "DEBIAN/postinst", refresh, 0o755)
         _write(root / "DEBIAN/postrm", refresh, 0o755)
+        _write(
+            root / "DEBIAN/control",
+            f"""Package: ffmpegplusplus
+Replaces: ffmpegpp
+Breaks: ffmpegpp
+Version: {version}
+Architecture: {ARCHITECTURES[arch]}
+Maintainer: lvbaoshigao <noreply@github.com>
+Description: FFmpeg++ Qt desktop node editor
+ A Qt desktop editor for media processing graphs and FPPX documents.
+Depends: libc6, libstdc++6, libgcc-s1, ffmpeg
+Section: video
+Priority: optional
+Installed-Size: {installed_size_kib(root)}
+""",
+        )
         subprocess.run(
-            ["dpkg-deb", "--root-owner-group", "--build", str(root), str(output)],
+            ["dpkg-deb", "--root-owner-group", "-Zxz", "-z6", "--uniform-compression",
+             "--build", str(root), str(output)],
             check=True,
         )
 

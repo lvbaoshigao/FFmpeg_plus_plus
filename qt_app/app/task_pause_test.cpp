@@ -3,6 +3,7 @@
 #include "task_queue.h"
 #include "task_queue_worker.h"
 
+#include <QAction>
 #include <QFile>
 #include <QLabel>
 #include <QPushButton>
@@ -152,10 +153,10 @@ private slots:
         page->show();
         auto* start = page->findChild<QPushButton*>("task_queue_start");
         auto* pause = page->findChild<QPushButton*>("task_queue_pause");
-        auto* stop = page->findChild<QPushButton*>("task_queue_stop");
+        auto* stop = page->findChild<QAction*>("task_queue_stop");
         auto* summary = page->findChild<QLabel*>("task_queue_summary");
         auto* table = page->findChild<QTableWidget*>("task_queue_table");
-        auto* clearAll = page->findChild<QPushButton*>("task_queue_clear_all");
+        auto* clearAll = page->findChild<QAction*>("task_queue_clear_all");
         QVERIFY(start && pause && stop && summary && table && clearAll);
         QVERIFY(!pause->isEnabled() && clearAll->isEnabled());
         start->click();
@@ -180,7 +181,7 @@ private slots:
             return;
         }
         if (action == "stop") {
-            stop->click();
+            stop->trigger();
             QVERIFY(!clearAll->isEnabled());
         } else pause->click();
         QVERIFY(!queue->isPaused());

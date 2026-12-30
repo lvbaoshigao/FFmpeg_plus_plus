@@ -957,6 +957,55 @@ private slots:
             QVERIFY(!expression.contains("stop_periods=-1")); // Never remove internal pauses.
         }
     }
+    void quickPageActionsReflowWithoutEmptySlots() {
+        theme::apply(*qApp, theme::Mode::gray);
+        EditorWorkspace editor;
+        QString error;
+        QVERIFY2(applyQuickSequence(&editor, volume(2), &error), qPrintable(error));
+        std::unique_ptr<QWidget> page(createQuickModePage(&editor));
+        auto* next = page->findChild<QPushButton*>("quick_mode_next");
+        auto* back = page->findChild<QPushButton*>("quick_mode_back");
+        auto* availableRow = page->findChild<QWidget*>("quick_mode_available_row");
+        QVERIFY(next && back && availableRow);
+        page->show();
+        for (const auto& language : {QStringLiteral("zh"), QStringLiteral("en")}) {
+            QVERIFY(applyApplicationLanguage(language));
+            for (const int width : {1180, 760}) {
+                page->resize(width, 700);
+                for (const int stage : {1, 2, 1}) {
+                    if (page->property("quickModeStage").toInt() != stage)
+                        (stage == 2 ? next : back)->click();
+                    QCoreApplication::processEvents();
+                    QCOMPARE(availableRow->isVisible(), stage == 1);
+                    auto* group = next->parentWidget();
+                    auto buttons = group->findChildren<QPushButton*>(QString(), Qt::FindDirectChildrenOnly);
+                    buttons.erase(std::remove_if(buttons.begin(), buttons.end(), [](auto* button) { return !button->isVisible(); }), buttons.end());
+                    std::sort(buttons.begin(), buttons.end(), [](auto* a, auto* b) {
+                        return a->y() == b->y() ? a->x() < b->x() : a->y() < b->y();
+                    });
+                    QVERIFY(!buttons.isEmpty());
+                    int previousY = -1, previousRight = -1;
+                    for (auto* button : buttons) {
+                        QVERIFY(group->rect().contains(button->geometry()));
+                        QVERIFY(button->width() >= button->minimumSizeHint().width());
+                        if (button->y() != previousY) QCOMPARE(button->x(), 0);
+                        else QVERIFY(button->x() - previousRight <= 10);
+                        previousY = button->y();
+                        previousRight = button->geometry().right();
+                    }
+                    QTRY_VERIFY2(group->height() <= group->heightForWidth(group->width()) + 2,
+                        qPrintable(QStringLiteral("group %1x%2, expected %3; language %4, stage %5")
+                            .arg(group->width()).arg(group->height()).arg(group->heightForWidth(group->width())).arg(language).arg(stage)));
+                    const auto directory = qEnvironmentVariable("FFMPEGPP_RESUME_ARTIFACTS");
+                    if (!directory.isEmpty()) {
+                        QVERIFY(QDir().mkpath(directory));
+                        QVERIFY(page->grab().save(directory + QStringLiteral("/quick-%1-%2-stage%3.png").arg(language).arg(width).arg(stage)));
+                    }
+                }
+            }
+        }
+    }
+
     void quickPageStagesAreExplicit() {
         EditorWorkspace editor;
         std::unique_ptr<QWidget> page(createQuickModePage(&editor));
@@ -1150,6 +1199,7 @@ private slots:
         QCOMPARE(queue.tasks().at(0).status, TaskStatus::pending);
         QCOMPARE(queue.tasks().at(1).status, TaskStatus::running);
         QCOMPARE(queue.tasks().at(2).status, TaskStatus::pending);
+        QCOMPARE(table->item(2, 1)->text(), QStringLiteral("排队中"));
         const auto id = queue.tasks().at(2).id;
         queue.startTasks({id, id});
         QTRY_VERIFY(!queue.isScheduling());
@@ -1168,10 +1218,10 @@ private slots:
         TaskQueue queue(backend, path);
         std::unique_ptr<QWidget> page(createTaskQueuePage(&queue, nullptr));
         page->show();
-        auto* clear = page->findChild<QPushButton*>("task_queue_clear_all");
-        auto* finished = page->findChild<QPushButton*>("task_queue_clear");
+        auto* clear = page->findChild<QAction*>("task_queue_clear_all");
+        auto* finished = page->findChild<QAction*>("task_queue_clear");
         auto* search = page->findChild<QLineEdit*>("task_queue_search");
-        QVERIFY(clear && finished && search && clear->isHidden());
+        QVERIFY(clear && finished && search && !clear->isVisible());
         QFile source(files.filePath("first.wav"));
         QVERIFY(source.open(QIODevice::WriteOnly));
         source.close();
@@ -1197,20 +1247,20 @@ private slots:
             else box->reject();
         });
         response.start(5);
-        clear->click();
+        clear->trigger();
         QCOMPARE(prompts.size(), 1);
         QVERIFY(prompts.front().contains(QStringLiteral("全部 2 项任务")));
         QCOMPARE(queue.tasks().size(), 2);
-        clear->click();
+        clear->trigger();
         QCOMPARE(added.size(), 1);
         QCOMPARE(queue.tasks().size(), 1);
         QCOMPARE(queue.tasks().front().id, added.front());
         QVERIFY(clear->isVisible() && clear->isEnabled());
-        clear->click();
+        clear->trigger();
         response.stop();
         QCOMPARE(prompts.size(), 3);
         QVERIFY(cancelIsDefault);
-        QVERIFY(clear->isHidden() && queue.tasks().isEmpty());
+        QVERIFY(!clear->isVisible() && queue.tasks().isEmpty());
         QVERIFY(source.exists() && output.exists());
         TaskQueue restored(backend, path);
         QVERIFY(restored.lastError().isEmpty() && restored.tasks().isEmpty());
@@ -1275,6 +1325,10 @@ private slots:
         QVERIFY(queue.setSettings({2, false}));
         const auto first = queue.enqueueGraph(graph, files.filePath("missing.wav"));
         QCOMPARE(first.size(), 1);
+        QTest::qWait(30);
+        QVERIFY(!queue.isScheduling());
+        QCOMPARE(queue.activeCount(), 0);
+        QCOMPARE(queue.tasks().first().status, TaskStatus::pending);
         queue.startAll();
         QCOMPARE(queue.tasks().first().status, TaskStatus::running);
         const auto later = queue.enqueueGraph(graph, files.filePath("later.wav"));
@@ -1286,6 +1340,33 @@ private slots:
         queue.startAll();
         QTRY_COMPARE(queue.tasks().last().status, TaskStatus::failed);
     }
+    void restoredQueueWaitsForManualStart() {
+        QTemporaryDir files;
+        const auto history = files.filePath("queue.json");
+        const auto backend = std::make_shared<backend::CAbiBackend>();
+        const auto graph = graphFromQuickSequence(volume(0)).graph.value();
+        {
+            TaskQueue queue(backend, history);
+            QCOMPARE(queue.enqueueGraph(graph, files.filePath("pending.wav")).size(), 1);
+            QCOMPARE(queue.enqueueGraph(graph, files.filePath("retry.wav")).size(), 1);
+            QVERIFY(queue.cancelTask(queue.tasks().last().id));
+            QVERIFY(queue.retryTask(queue.tasks().last().id));
+            QTest::qWait(30);
+            QVERIFY(!queue.isScheduling());
+            QCOMPARE(queue.activeCount(), 0);
+            for (const auto& task : queue.tasks()) QCOMPARE(task.status, TaskStatus::pending);
+        }
+        TaskQueue restored(backend, history);
+        QTest::qWait(30);
+        QCOMPARE(restored.tasks().size(), 2);
+        QVERIFY(!restored.isScheduling());
+        QCOMPARE(restored.activeCount(), 0);
+        for (const auto& task : restored.tasks()) QCOMPARE(task.status, TaskStatus::pending);
+        restored.startAll();
+        QTRY_VERIFY(!restored.isScheduling());
+        for (const auto& task : restored.tasks()) QCOMPARE(task.status, TaskStatus::failed);
+    }
+
     void editorTabsRejectOccupiedDocumentPaths() {
         QTemporaryDir files;
         QVERIFY(files.isValid());
@@ -1867,14 +1948,17 @@ private slots:
         const auto* selection = tasks->findChild<QLabel*>("task_queue_selection_summary");
         const auto* tip = tasks->findChild<QLabel*>("task_queue_empty_hint");
         auto* search = tasks->findChild<QLineEdit*>("task_queue_search");
-        auto* clearAll = tasks->findChild<QPushButton*>("task_queue_clear_all");
+        auto* clearAll = tasks->findChild<QAction*>("task_queue_clear_all");
         QVERIFY(table && summary && selection && tip && search && clearAll);
-        QVERIFY(selection->isHidden() && tip->isVisible());
+        QVERIFY(!selection->isVisible() && tip->isVisible());
         const auto graph = graphFromQuickSequence(volume(0)).graph.value();
         const auto file = QStringLiteral("状态 %1.wav");
         const auto ids = queue.enqueueGraph(graph, files.filePath(file));
         QCOMPARE(ids.size(), 1);
         QCOMPARE(table->rowCount(), 1);
+        auto* retained = table->item(0, 0);
+        queue.tasksChanged();
+        QCOMPARE(table->item(0, 0), retained);
         QVERIFY(queueHint->isHidden() && table->isVisible());
         table->selectRow(0);
         QVERIFY(selection->isVisible() && !tip->isVisible());
@@ -1886,9 +1970,8 @@ private slots:
             QCOMPARE(tasks->size(), requested);
             QCOMPARE(selection->property("selectedCount").toInt(), 1);
             QCOMPARE(clearAll->text(), QStringLiteral("Clear queue"));
-            for (auto name : {"task_queue_enqueue", "task_queue_start", "task_queue_stop", "task_queue_clear", "task_queue_clear_all",
-                              "task_queue_start_selected", "task_queue_cancel", "task_queue_retry", "task_queue_remove",
-                              "task_queue_open_output", "task_queue_open_file"}) {
+            for (auto name : {"task_queue_enqueue", "task_queue_start", "task_queue_start_selected",
+                              "task_queue_cancel", "task_queue_remove"}) {
                 auto* action = tasks->findChild<QPushButton*>(QLatin1String(name));
                 QVERIFY2(action && action->isVisible(), name);
                 QVERIFY2(action->width() >= action->minimumSizeHint().width(), name);
@@ -1907,10 +1990,10 @@ private slots:
         search->setText(QStringLiteral("no-such-queue-entry"));
         QVERIFY(queueHint->isVisible() && !tip->isVisible() && !selection->isVisible());
         search->clear();
-        QVERIFY(table->isVisible() && selection->isVisible());
+        QVERIFY(table->isVisible() && !selection->isVisible());
         QVERIFY(queue.removeTask(ids.first()));
         QVERIFY(!queueHint->isHidden() && table->isHidden());
-        QVERIFY(selection->isHidden() && tip->isVisible());
+        QVERIFY(!selection->isVisible() && tip->isVisible());
     }
     void projectImportAndFilterStates() {
         QTemporaryDir files;
@@ -2098,6 +2181,13 @@ private slots:
         for (int row = 0; row < list->count(); ++row)
             QVERIFY(rect(row).left() >= 0 && rect(row).right() < list->viewport()->width());
         save("cards-light");
+        QTRY_VERIFY(list->property("thumbnailCacheKiB").toInt() > 0);
+        QVERIFY(list->property("thumbnailCacheKiB").toInt() <= 4096);
+        page->hide();
+        QCOMPARE(list->property("thumbnailCacheKiB").toInt(), 0);
+        page->show();
+        QCoreApplication::processEvents();
+
         QTest::mouseClick(list->viewport(), Qt::LeftButton, Qt::NoModifier, rect(0).bottomRight() - QPoint(70, 29));
         QTRY_VERIFY(menu->isVisible());
         QVERIFY(menu->actions().contains(page->findChild<QAction*>("project_media_node_file")));

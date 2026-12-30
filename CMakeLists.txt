@@ -8,9 +8,11 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 option(FFMPEGPP_BUILD_BACKEND "Build and link the native FFmpeg++ backend" OFF)
 option(FFMPEGPP_ENABLE_PLUGINS "Enable backend plugin support when the backend is built" OFF)
 
-find_package(Qt6 6.8 REQUIRED COMPONENTS Core Widgets Gui Test Concurrent Network)
-
 include(CTest)
+find_package(Qt6 6.8 REQUIRED COMPONENTS Core Widgets Gui Concurrent Network)
+if(BUILD_TESTING)
+    find_package(Qt6 6.8 REQUIRED COMPONENTS Test)
+endif()
 option(FFMPEGPP_BUILD_TESTS "Build shared backend regression tests" ${BUILD_TESTING})
 if(MSVC)
     add_compile_options(/utf-8)
@@ -29,6 +31,7 @@ if(FFMPEGPP_BUILD_BACKEND)
 endif()
 
 add_subdirectory(qt_app)
+include(build/desktop_optimizations.cmake)
 
 # macOS packages only the .app. Install notices inside it before signing.
 if(APPLE)

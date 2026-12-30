@@ -29,6 +29,8 @@
 #include <QSettings>
 #include <QStandardPaths>
 #include <QTemporaryDir>
+#include <QTimer>
+#include <QPointer>
 #include <QtTest>
 #include <utility>
 namespace {
@@ -59,6 +61,56 @@ private slots:
         QSettings::setPath(QSettings::IniFormat,QSettings::SystemScope,settingsDirectory_.filePath("system"));
     }
     void init() { QSettings settings; settings.clear(); settings.sync(); QCOMPARE(settings.status(),QSettings::NoError); }
+    void shell_menu_labels() {
+        const auto originalFont = qApp->font();
+        const auto restore = qScopeGuard([&] {
+            qApp->setFont(originalFont);
+            ffmpegpp::app::applyApplicationLanguage("zh");
+        });
+        for (const auto& language : {QStringLiteral("zh"), QStringLiteral("en")}) {
+            QVERIFY(ffmpegpp::app::applyApplicationLanguage(language));
+            for (const int points : {11, 18}) {
+                auto font = originalFont;
+                font.setPointSize(points);
+                qApp->setFont(font);
+                ffmpegpp::app::MainWindow window;
+                window.show();
+                auto* task = window.findChild<QAction*>("shell_new_task");
+                QVERIFY(task);
+                QCOMPARE(task->text(), language == "en" ? QStringLiteral("Task") : QStringLiteral("任务"));
+                for (auto* menu : window.findChildren<QMenu*>()) {
+                    if (menu->actions().isEmpty()) continue;
+                    menu->popup({30, 30});
+                    QTRY_VERIFY(menu->isVisible());
+                    QTRY_VERIFY(!menu->graphicsEffect());
+                    for (auto* action : menu->actions()) {
+                        if (!action->isVisible() || action->isSeparator()) continue;
+                        // Paths can be shortened explicitly. Command labels must fit
+                        // with their icon, shortcut and submenu arrow at every scale.
+                        if (!action->data().toString().isEmpty()) continue;
+                        auto text = action->text();
+                        QVERIFY2(!text.endsWith(QChar(0x2026)) && !text.endsWith("..."), qPrintable(text));
+                        text.remove('&');
+                        const QFontMetrics metrics(action->font().resolve(menu->font()));
+                        int width = metrics.horizontalAdvance(text) + 44;
+                        if (!action->icon().isNull() || action->isCheckable()) width += 20;
+                        if (!action->shortcut().isEmpty())
+                            width += metrics.horizontalAdvance(action->shortcut().toString(QKeySequence::NativeText)) + 20;
+                        QVERIFY2(menu->actionGeometry(action).width() >= width,
+                            qPrintable(QStringLiteral("%1 requires %2, has %3").arg(text).arg(width).arg(menu->actionGeometry(action).width())));
+                    }
+                    if (menu->objectName() == "shell_menu_new") {
+                        const auto directory = qEnvironmentVariable("FFMPEGPP_T3_ARTIFACTS");
+                        if (!directory.isEmpty()) {
+                            QVERIFY(QDir().mkpath(directory));
+                            QVERIFY(menu->grab().save(directory + QStringLiteral("/new-menu-%1-%2.png").arg(language).arg(points)));
+                        }
+                    }
+                    menu->hide();
+                }
+            }
+        }
+    }
     void shell_navigation_routes() {
         ffmpegpp::app::MainWindow window;
         window.show();
@@ -126,6 +178,57 @@ private slots:
             }
         }
     }
+    void inactivePagesAreReclaimedWithoutDiscardingDrafts() {
+        ffmpegpp::app::MainWindow window;
+        window.show();
+        QVERIFY(window.findChild<QWidget*>("quick_mode_placeholder"));
+        QVERIFY(!window.findChild<QWidget*>("quick_mode_page"));
+        auto* timer = window.findChild<QTimer*>("inactive_page_cleanup");
+        QVERIFY(timer && timer->isSingleShot());
+        const auto reclaim = [&] {
+            QVERIFY(QMetaObject::invokeMethod(timer, "timeout", Qt::DirectConnection));
+            QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+        };
+        window.navigateTo(2);
+        QPointer<QWidget> presets = window.findChild<QWidget*>("configuration_page");
+        QVERIFY(presets);
+        presets->setProperty("settingsPendingChanges", true);
+        window.navigateTo(7);
+        reclaim();
+        QVERIFY(presets);
+        presets->setProperty("settingsPendingChanges", false);
+        reclaim();
+        QVERIFY(!presets);
+        window.openSettingsWindow();
+        QPointer<QWidget> settings = window.findChild<QWidget*>("settings_window");
+        auto* body = settings->findChild<QWidget*>("settings_page");
+        body->setProperty("settingsPendingChanges", true);
+        settings->hide();
+        reclaim();
+        QVERIFY(settings);
+        body->setProperty("settingsPendingChanges", false);
+        const auto credentialsIdle = [&] {
+            for (const auto* child : settings->findChildren<QWidget*>())
+                if (child->property("aiCredentialBusy").toBool()) return false;
+            return true;
+        };
+        QTRY_VERIFY(credentialsIdle());
+        reclaim();
+        QVERIFY(!settings);
+        qsizetype baseline = 0;
+        for (int repeat = 0; repeat < 16; ++repeat) {
+            window.navigateTo(2);
+            QPointer<QWidget> page = window.findChild<QWidget*>("configuration_page");
+            QVERIFY(page);
+            window.navigateTo(7);
+            reclaim();
+            QVERIFY(!page);
+            if (repeat == 2) baseline = window.findChildren<QWidget*>().size();
+            if (repeat > 2) QVERIFY(window.findChildren<QWidget*>().size() <= baseline + 2);
+        }
+        qInfo() << "Repeated page lifecycle passed with" << window.findChildren<QWidget*>().size() << "resident widgets";
+    }
+
     void shell_motion() {
         using ffmpegpp::theme::Motion;
         const auto restore = qScopeGuard([] { qApp->setProperty("ffmpegppReducedMotion", false); });
@@ -271,7 +374,12 @@ private slots:
         QVERIFY(file);
         QTest::mouseClick(bar, Qt::LeftButton, Qt::NoModifier, bar->actionGeometry(file->menuAction()).center());
         QTRY_VERIFY(file->isVisible());
-        QTest::keyClick(file, Qt::Key_Escape);
+        QTest::keyClick(file, Qt::Key_F);
+        QTRY_VERIFY(!file->isVisible());
+        window.navigateTo(7);
+        QTest::keyClick(&window, Qt::Key_F);
+        QTRY_VERIFY(file->isVisible());
+        QTest::keyClick(file, Qt::Key_F);
         QTRY_VERIFY(!file->isVisible());
         auto* maximize = bar->findChild<QToolButton*>("window_maximize");
         QTest::mouseClick(maximize, Qt::LeftButton);
@@ -391,6 +499,7 @@ private slots:
         QCOMPARE(router->currentIndex(), 5);
         QCOMPARE(navigation->currentItem(), itemForRoute(navigation, 5));
         QVERIFY(window.findChild<QWidget*>("extension_page"));
+        QVERIFY(!window.findChild<QToolButton*>("extensionSources"));
         auto* sources = window.menuBar()->findChild<QMenu*>("shell_menu_sources");
         QVERIFY(sources && window.menuBar()->actions().contains(sources->menuAction()));
         QVERIFY(sources->menuAction()->isVisible() && sources->menuAction()->isEnabled());

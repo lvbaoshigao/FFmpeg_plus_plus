@@ -3,6 +3,7 @@
 #include "app/editor_workspace.h"
 #include "app/update_settings.h"
 #include "app/maintenance_settings.h"
+#include "app/network_runtime.h"
 #include "canvas_view.h"
 #include "app/editor_window.h"
 #include <QAction>
@@ -31,10 +32,19 @@ int main(int argc, char* argv[]) {
     const QCommandLineOption screenshotOption({QStringLiteral("screenshot")}, QStringLiteral("Write a PNG screenshot to PATH"), QStringLiteral("path"));
     const QCommandLineOption sizeOption({QStringLiteral("size")}, QStringLiteral("Set window size as WIDTHxHEIGHT"), QStringLiteral("WxH"), QStringLiteral("1180x760"));
     const QCommandLineOption backendCheck(QStringLiteral("backend-check"), QStringLiteral("Verify the installed real C ABI backend with a ping"));
+    const QCommandLineOption networkCheck(QStringLiteral("network-check"), QStringLiteral("Verify that the installed Qt TLS backend can load"));
     const QCommandLineOption openOption(QStringLiteral("open"),QStringLiteral("Open a saved JSON graph"),QStringLiteral("path"));
     const QCommandLineOption docksOption(QStringLiteral("show-docks"),QStringLiteral("Show editing panels"));
-    parser.addOption(backendCheck);parser.addOption(openOption);parser.addOption(docksOption);
+    parser.addOption(backendCheck);parser.addOption(networkCheck);parser.addOption(openOption);parser.addOption(docksOption);
     parser.addOption(smokeOption); parser.addOption(screenshotOption); parser.addOption(sizeOption); parser.process(application);
+    if (parser.isSet(networkCheck)) {
+        std::printf("%s\n", qPrintable(ffmpegpp::app::networkRuntimeSummary()));
+        if (!QSslSocket::supportsSsl()) {
+            std::fprintf(stderr, "%s\n", qPrintable(ffmpegpp::app::missingTlsRuntimeMessage()));
+            return 7;
+        }
+        return 0;
+    }
     bool sizeOk = false; const QSize requestedSize = parseSize(parser.value(sizeOption), &sizeOk); if (!sizeOk) { std::fprintf(stderr, "Invalid --size; expected WIDTHxHEIGHT\n"); return 2; }
     ffmpegpp::app::MainWindow window; window.resize(requestedSize); window.show(); application.processEvents();
     if (parser.isSet(openOption) && !window.editor()->openDocument(parser.value(openOption))) return 4;

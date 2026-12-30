@@ -193,7 +193,7 @@ void EditorWindow::createActions() {
     newTabAction_->setIcon(theme::icon(theme::Icon::NewFile));
     connect(newTabAction_, &QAction::triggered, this, [this] { (void)createDocumentTab(); });
 
-    openAction_ = addWindowAction(QStringLiteral("打开…"), QStringLiteral("editor_action_open"));
+    openAction_ = addWindowAction(QStringLiteral("打开"), QStringLiteral("editor_action_open"));
     openAction_->setIcon(theme::icon(theme::Icon::Open));
     connect(openAction_, &QAction::triggered, this, [this] {
         if (activeEditor_) activeEditor_->chooseOpen();
@@ -205,25 +205,25 @@ void EditorWindow::createActions() {
         if (activeEditor_) activeEditor_->chooseSave();
     });
 
-    saveAsAction_ = addWindowAction(QStringLiteral("另存为…"), QStringLiteral("editor_action_save_as"));
+    saveAsAction_ = addWindowAction(QStringLiteral("另存为"), QStringLiteral("editor_action_save_as"));
     saveAsAction_->setIcon(theme::icon(theme::Icon::Save));
     connect(saveAsAction_, &QAction::triggered, this, [this] {
         if (activeEditor_) activeEditor_->chooseSave(true);
     });
 
-    importAction_ = addWindowAction(QStringLiteral("导入 FPPX…"), QStringLiteral("editor_action_import_fppx"));
+    importAction_ = addWindowAction(QStringLiteral("导入 FPPX"), QStringLiteral("editor_action_import_fppx"));
     importAction_->setIcon(theme::icon(theme::Icon::Import));
     connect(importAction_, &QAction::triggered, this, [this] {
         if (activeEditor_) activeEditor_->chooseImport();
     });
 
-    exportAction_ = addWindowAction(QStringLiteral("导出 FPPX…"), QStringLiteral("editor_action_export_fppx"));
+    exportAction_ = addWindowAction(QStringLiteral("导出 FPPX"), QStringLiteral("editor_action_export_fppx"));
     exportAction_->setIcon(theme::icon(theme::Icon::Export));
     connect(exportAction_, &QAction::triggered, this, [this] {
         if (activeEditor_) activeEditor_->chooseExport();
     });
 
-    auto* restoreDraft = addWindowAction(QStringLiteral("恢复上次自动草稿…"), QStringLiteral("editor_action_restore_draft"));
+    auto* restoreDraft = addWindowAction(QStringLiteral("恢复上次自动草稿"), QStringLiteral("editor_action_restore_draft"));
     connect(restoreDraft, &QAction::triggered, this, [this] {
         if (activeEditor_) activeEditor_->restoreLastDraft();
     });
@@ -355,14 +355,14 @@ void EditorWindow::createMenus() {
     fileMenu->addAction(exportAction_);
     fileMenu->addAction(findChild<QAction*>(QStringLiteral("editor_action_restore_draft")));
     fileMenu->addSeparator();
-    auto* bind = fileMenu->addAction(theme::icon(theme::Icon::Link), QStringLiteral("绑定源文件…"), this, [this] {
+    auto* bind = fileMenu->addAction(theme::icon(theme::Icon::Link), QStringLiteral("绑定源文件"), this, [this] {
         const auto target = activeEditor_;
         if (!target || target->busy()) return;
         const auto path = QFileDialog::getOpenFileName(this, localize(QStringLiteral("绑定任务源文件")));
         if (target && !target->busy() && !path.isEmpty()) target->setSource(path);
     });
     bind->setObjectName(QStringLiteral("editor_action_bind_source"));
-    auto* container = fileMenu->addAction(QStringLiteral("新建媒体容器…"), this, [this] {
+    auto* container = fileMenu->addAction(QStringLiteral("新建媒体容器"), this, [this] {
         const auto target = activeEditor_;
         if (!target || target->busy()) return;
         const auto paths = QFileDialog::getOpenFileNames(this, localize(QStringLiteral("选择容器源文件（按编号顺序）")));
@@ -425,7 +425,7 @@ void EditorWindow::createMenus() {
     pluginMenu->setObjectName(QStringLiteral("menu_plugins"));
     navigatePluginsAction_ = addWindowAction(QStringLiteral("插件管理"), QStringLiteral("editor_action_navigate_plugins"));
     connect(navigatePluginsAction_, &QAction::triggered, this, [this] { emit navigateRequested(5); });
-    pluginMenu->addAction(QStringLiteral("插件设置…"), this, &EditorWindow::enablePluginsRequested)
+    pluginMenu->addAction(QStringLiteral("插件设置"), this, &EditorWindow::enablePluginsRequested)
         ->setObjectName(QStringLiteral("editor_action_choose_plugin_root"));
     pluginMenu->addAction(navigatePluginsAction_);
     refreshPluginsAction_ = addWindowAction(QStringLiteral("刷新当前启用目录"), QStringLiteral("editor_action_refresh_plugins"));

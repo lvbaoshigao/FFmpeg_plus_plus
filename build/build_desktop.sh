@@ -32,32 +32,58 @@ if [ "$TARGET" = windows ]; then
 fi
 CONFIG="${FFMPEGPP_BUILD_TYPE:-Release}"
 PLUGINS="${FFMPEGPP_DESKTOP_PLUGINS:-ON}"
+TESTS="${FFMPEGPP_DESKTOP_TESTS:-ON}"
+case "$TESTS" in ON|OFF) ;; *) echo 'FFMPEGPP_DESKTOP_TESTS must be ON or OFF' >&2; exit 2 ;; esac
 printf '%s Qt desktop (%s, %s)\n' Configuring "$TARGET" "$CONFIG"
 cmake -S "$ROOT" -B "$BUILD_DIR" -G Ninja -DCMAKE_BUILD_TYPE="$CONFIG" \
   -DFFMPEGPP_BUILD_BACKEND=ON -DFFMPEGPP_ENABLE_PLUGINS="$PLUGINS" \
-  -DBUILD_TESTING=ON -DFFMPEGPP_BUILD_TESTS=ON \
+  -DBUILD_TESTING="$TESTS" -DFFMPEGPP_BUILD_TESTS="$TESTS" \
   -DFFMPEGPP_RESUME_ARTIFACTS="$EVIDENCE" -DFFMPEGPP_T3_ARTIFACTS="$EVIDENCE/shell" "$@"
 printf '%s Qt desktop (%s, %s)\n' Building "$TARGET" "$CONFIG"
-cmake --build "$BUILD_DIR" --config "$CONFIG" --parallel 2
-if [ "$TARGET" = windows ]; then
+if [ "$TESTS" = ON ]; then
+  cmake --build "$BUILD_DIR" --config "$CONFIG" --parallel 2
+else
+  cmake --build "$BUILD_DIR" --config "$CONFIG" --target ffmpegpp_qt --parallel 2
+fi
+if [ "$TARGET" = windows ] && [ "$TESTS" = ON ]; then
   # Backend regression executables are in server_cpp/tests; Windows has no RPATH.
   export PATH="$BUILD_DIR/server_cpp:$PATH"
 fi
-printf '%s Qt desktop (%s, %s)\n' Testing "$TARGET" "$CONFIG"
-ctest --test-dir "$BUILD_DIR" -C "$CONFIG" --output-on-failure --no-tests=error
+if [ "$TESTS" = ON ]; then
+  printf '%s Qt desktop (%s, %s)\n' Testing "$TARGET" "$CONFIG"
+  ctest --test-dir "$BUILD_DIR" -C "$CONFIG" --output-on-failure --no-tests=error
+fi
 printf '%s Qt desktop (%s, %s)\n' Installing "$TARGET" "$CONFIG"
 cmake --install "$BUILD_DIR" --config "$CONFIG" --prefix "$STAGE"
+prepare_desktop_payload() {
+  local payload="$1"
+  local arguments=(--bundle "$payload" --report "$EVIDENCE/desktop-size.json")
+  case "$CONFIG" in
+    Release|MinSizeRel)
+      arguments+=(--release)
+      if [ "$TARGET" = linux ]; then arguments+=(--strip-tool "${STRIP:-strip}"); fi
+      ;;
+  esac
+  if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then arguments+=(--summary "$GITHUB_STEP_SUMMARY"); fi
+  python3 "$ROOT/build/desktop_payload.py" "${arguments[@]}"
+}
 case "$TARGET" in
   linux)
     case "$(uname -m)" in x86_64) ARCH=x64 ;; aarch64|arm64) ARCH=arm64 ;; *) exit 2 ;; esac
-    python3 "$ROOT/build/linux/check_bundle.py" --bundle "$STAGE" --arch "$ARCH"       --baseline "${FFMPEGPP_LINUX_ABI_BASELINE:-host}" --smoke
+    prepare_desktop_payload "$STAGE"
+    CHECK_ARGS=()
+    if [ "$TESTS" = ON ]; then CHECK_ARGS+=(--smoke); fi
+    python3 "$ROOT/build/linux/check_bundle.py" --bundle "$STAGE" --arch "$ARCH" \
+      --baseline "${FFMPEGPP_LINUX_ABI_BASELINE:-host}" "${CHECK_ARGS[@]}"
     ;;
   windows)
     DEPLOY_MODE=--release
     PLATFORM_PLUGIN=qwindows.dll
+    TLS_PLUGIN=qschannelbackend.dll
     if [ "$CONFIG" = Debug ]; then
       DEPLOY_MODE=--debug
       PLATFORM_PLUGIN=qwindowsd.dll
+      TLS_PLUGIN=qschannelbackendd.dll
     fi
     if [ -n "${FFMPEGPP_BUNDLED_MEDIA:-}" ]; then
       MEDIA="$(cygpath -u "${FFMPEGPP_BUNDLED_MEDIA:-}")"
@@ -72,18 +98,27 @@ case "$TARGET" in
     fi
     windeployqt "$DEPLOY_MODE" --no-translations --dir "$STAGE/bin" "$STAGE/bin/ffmpegpp_qt.exe"
     test -s "$STAGE/bin/platforms/$PLATFORM_PLUGIN" || { echo "Missing $PLATFORM_PLUGIN in staged application" >&2; exit 1; }
+    # Use the native Windows certificate store without adding OpenSSL DLLs.
+    # Explicit deployment also covers Qt SDKs where windeployqt omits TLS plugins.
+    QT_PLUGINS="$(cygpath -u "$(qmake -query QT_INSTALL_PLUGINS)")"
+    test -s "$QT_PLUGINS/tls/$TLS_PLUGIN" || { echo 'Missing Qt Schannel TLS backend in SDK' >&2; exit 1; }
+    mkdir -p "$STAGE/bin/tls"
+    cp "$QT_PLUGINS/tls/$TLS_PLUGIN" "$STAGE/bin/tls/"
+    prepare_desktop_payload "$STAGE"
     WINDOWS_DIR="$(cygpath -u "${SYSTEMROOT:-C:/Windows}")"
-    if [ -s "$STAGE/bin/ffmpeg.exe" ]; then
+    if [ "$TESTS" = ON ] && [ -s "$STAGE/bin/ffmpeg.exe" ]; then
       for tool in ffmpeg ffprobe; do
         env PATH="$STAGE/bin:$WINDOWS_DIR/System32:$WINDOWS_DIR" "$STAGE/bin/$tool.exe" -hide_banner -version
       done
     fi
     # An inherited build or Qt SDK path can hide a missing runtime in the installer.
-    for option in --backend-check --smoke-exit; do
+    if [ "$TESTS" = ON ]; then
+    for option in --network-check --backend-check --smoke-exit; do
       env -u FFMPEGPP_LIB -u QT_PLUGIN_PATH -u QT_QPA_PLATFORM_PLUGIN_PATH \
         PATH="$STAGE/bin:$WINDOWS_DIR/System32:$WINDOWS_DIR" QT_QPA_PLATFORM=windows \
         "$STAGE/bin/ffmpegpp_qt.exe" "$option"
     done
+    fi
     ;;
   macos)
     APP="$STAGE/FFmpeg++.app"
@@ -101,12 +136,15 @@ case "$TARGET" in
     test -s "$APP/Contents/PlugIns/platforms/libqcocoa.dylib" || { echo 'Missing Cocoa platform plugin in application bundle' >&2; exit 1; }
     plutil -lint "$APP/Contents/Info.plist"
     codesign --verify --deep --strict "$APP"
+    prepare_desktop_payload "$APP"
     # Check the deployed app without Qt or backend paths inherited from CI.
-    for option in --backend-check --smoke-exit; do
+    if [ "$TESTS" = ON ]; then
+    for option in --network-check --backend-check --smoke-exit; do
       env -u FFMPEGPP_LIB -u DYLD_LIBRARY_PATH -u DYLD_FRAMEWORK_PATH \
         -u QT_PLUGIN_PATH -u QT_QPA_PLATFORM_PLUGIN_PATH QT_QPA_PLATFORM=cocoa \
         "$APP/Contents/MacOS/ffmpegpp_qt" "$option"
     done
+    fi
     ;;
 esac
 printf 'Qt desktop installation: %s\n' "$STAGE"

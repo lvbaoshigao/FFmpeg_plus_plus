@@ -30,9 +30,9 @@ struct Background {
 };
 
 inline const Background& background(theme::Mode mode) {
-    static const Background gray{0x15191f, 0x1e252c, 0x2a3440, foreground, muted};
-    static const Background black{Qt::black, 0x101418, 0x212831, foreground, muted};
-    static const Background light{0xf8fafc, 0xe9eef3, 0xd3dce6, 0x192135, 0x526079};
+    static const Background gray{0x15191f, 0x303943, 0x465360, foreground, muted};
+    static const Background black{Qt::black, 0x252c34, 0x3a4653, foreground, muted};
+    static const Background light{0xf8fafc, 0xd5dde5, 0xb7c4d2, 0x192135, 0x526079};
     if (mode == theme::Mode::black) return black;
     if (mode == theme::Mode::light) return light;
     return gray;

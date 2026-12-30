@@ -1,5 +1,8 @@
 #include "json_qdebug.h"
 #include "main_window.h"
+#include "home_search.h"
+#include "home_page.h"
+#include <QTextBrowser>
 #include "general_settings.h"
 #include "editor_window.h"
 #include "canvas_view.h"
@@ -26,6 +29,7 @@
 #include <QMenu>
 #include <QMenuBar>
 #include <QTabWidget>
+#include <QTableWidget>
 #include <QMessageBox>
 #include <QPushButton>
 #include <QTimer>
@@ -46,21 +50,41 @@
 #include <QSettings>
 #include <QStandardPaths>
 #include <QtTest>
+#include <memory>
 
 class MainWindowTest final : public QObject {
     Q_OBJECT
     QTemporaryDir settingsDirectory_;
+    std::unique_ptr<QTemporaryDir> appDataDirectory_;
+    QString applicationName_;
+    QString appDataParent_;
 private slots:
     void initTestCase() {
         QVERIFY(settingsDirectory_.isValid());
         ffmpegpp::theme::applyDark(*qApp);
+        applicationName_ = QCoreApplication::applicationName();
         QCoreApplication::setOrganizationName(QStringLiteral("ffmpegpp-main-window-tests"));
         QStandardPaths::setTestModeEnabled(true);
+        appDataParent_ = QFileInfo(QStandardPaths::writableLocation(QStandardPaths::AppDataLocation)).dir().absolutePath();
+        QVERIFY(QDir().mkpath(appDataParent_));
         QSettings::setDefaultFormat(QSettings::IniFormat);
         QSettings::setPath(QSettings::IniFormat,QSettings::UserScope,settingsDirectory_.path());
         QSettings::setPath(QSettings::IniFormat,QSettings::SystemScope,settingsDirectory_.filePath("system"));
     }
-    void init() { QSettings settings; settings.clear(); settings.sync(); QCOMPARE(settings.status(),QSettings::NoError); }
+    void init() {
+        // Queue history and other application data live outside QSettings. Give
+        // every test row a fresh directory, including after an interrupted run.
+        appDataDirectory_ = std::make_unique<QTemporaryDir>(QDir(appDataParent_).filePath("shell-test-XXXXXX"));
+        QVERIFY(appDataDirectory_->isValid());
+        QCoreApplication::setApplicationName(QFileInfo(appDataDirectory_->path()).fileName());
+        QCOMPARE(QStandardPaths::writableLocation(QStandardPaths::AppDataLocation), appDataDirectory_->path());
+        QSettings settings; settings.clear(); settings.sync(); QCOMPARE(settings.status(),QSettings::NoError);
+    }
+    void cleanup() {
+        QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+        QCoreApplication::setApplicationName(applicationName_);
+        appDataDirectory_.reset();
+    }
     void startsOnHomeWithIndependentMenus() {
         ffmpegpp::app::MainWindow window;
         window.show();
@@ -151,6 +175,16 @@ private slots:
             QVERIFY(toTasks->isVisible() && toTasks->isEnabled());
             QTest::mouseClick(toTasks, Qt::LeftButton);
             QCOMPARE(router->currentIndex(), 0);
+            for (int repeat = 0; repeat < 8; ++repeat) {
+                QTest::mouseClick(toQueue, Qt::LeftButton);
+                QCoreApplication::processEvents();
+                QCOMPARE(router->currentIndex(), 1);
+                QVERIFY(toQueue->isChecked() && !toTasks->isChecked());
+                QTest::mouseClick(toTasks, Qt::LeftButton);
+                QCoreApplication::processEvents();
+                QCOMPARE(router->currentIndex(), 0);
+                QVERIFY(toTasks->isChecked() && !toQueue->isChecked());
+            }
             sidebar->trigger();
             QVERIFY(sidebar->isChecked() && pane->isVisible());
             QVERIFY(QSettings().value("ui/showSidebar").toBool());
@@ -387,6 +421,124 @@ private slots:
         settings->hide();
         window.navigateTo(0);
         QVERIFY(!input->isVisible() && !results->isVisible());
+    }
+
+    void greetingsFollowLocalTimeAndStayStable() {
+        using namespace ffmpegpp::app;
+        QCOMPARE(homeGreeting(QTime(5,0)), QStringLiteral("早上好"));
+        QCOMPARE(homeGreeting(QTime(10,59)), QStringLiteral("早上好"));
+        QCOMPARE(homeGreeting(QTime(11,0)), QStringLiteral("中午好"));
+        QCOMPARE(homeGreeting(QTime(16,59)), QStringLiteral("中午好"));
+        QCOMPARE(homeGreeting(QTime(17,0)), QStringLiteral("晚上好"));
+        QCOMPARE(homeGreeting(QTime(0,0)), QStringLiteral("晚上好"));
+        QCOMPARE(homeGreeting(QTime(8,0),3), QStringLiteral("做些什么？"));
+        MainWindow window;
+        window.show();
+        auto* title = window.findChild<QLabel*>("home_brand");
+        QVERIFY(title && title->text() != "FFmpeg++");
+        const auto previous = title->text();
+        window.navigateTo(1); window.navigateTo(7);
+        QCOMPARE(title->text(), previous);
+        for (const auto* language : {"zh", "en"}) {
+            QVERIFY(applyApplicationLanguage(language));
+            window.resize(760,500);
+            QCoreApplication::processEvents();
+            QVERIFY(title->hasHeightForWidth());
+            QTRY_VERIFY(title->height() >= title->heightForWidth(title->width()));
+        }
+    }
+
+    void homeSearchHelpAndResourceNavigation() {
+        using namespace ffmpegpp::app;
+        MainWindow window;
+        window.show(); window.activateWindow();
+        QTRY_VERIFY(window.isActiveWindow());
+        auto* input = window.findChild<HomeSearch*>("home_search");
+        auto* results = window.findChild<QListWidget*>("home_search_results");
+        auto* router = window.findChild<QStackedWidget*>("editor_router");
+        QVERIFY(input && results && router);
+        QTest::mouseClick(input, Qt::LeftButton);
+        QTRY_VERIFY(input->hasFocus());
+        QVERIFY(!results->isVisible());
+        input->setText("/");
+        QVERIFY(results->isVisible());
+        for (const auto* command : {"/help", "/log", "/task", "/queue", "/config", "/settings", "/editor", "/about"})
+            QVERIFY(!results->findItems(command,Qt::MatchExactly).isEmpty());
+        QVERIFY(results->findItems("/plugin",Qt::MatchStartsWith).isEmpty());
+        input->setText("/he");
+        QTest::keyClick(input, Qt::Key_Tab);
+        QCOMPARE(input->text(),QStringLiteral("/help "));
+        QTest::keyClick(input, Qt::Key_Return);
+        auto* help = window.findChild<QDialog*>("command_help_window");
+        QVERIFY(help && help->isVisible());
+        auto* contents = help->findChild<QTextBrowser*>("command_help_contents");
+        QVERIFY(contents && contents->toPlainText().contains("/config"));
+        QVERIFY(!contents->toPlainText().contains("/plugin"));
+        const auto out = qEnvironmentVariable("FFMPEGPP_RESUME_ARTIFACTS");
+        if (!out.isEmpty()) {
+            QDir().mkpath(out);
+            QTest::qWait(200);
+            QVERIFY(help->grab().save(QDir(out).filePath("command-help.png")));
+        }
+        help->close();
+        QCoreApplication::sendPostedEvents(nullptr,QEvent::DeferredDelete);
+        QVERIFY(!window.findChild<QDialog*>("command_help_window"));
+        auto* service = maintenanceLogService(window.editor());
+        QVERIFY(service);
+        service->record(QStringLiteral("Search fixture unique TLS message"),"plugins","info");
+        auto enter = [&](const QString& value) {
+            window.navigateTo(7); window.activateWindow(); input->setFocus();
+            input->setText(value); QTest::keyClick(input,Qt::Key_Return);
+        };
+        window.activateWindow(); input->setFocus();
+        QTRY_VERIFY(input->hasFocus());
+        input->setText("/log unique TLS");
+        QVERIFY(results->currentItem()->text().contains("Search fixture"));
+        QTest::keyClick(input,Qt::Key_Tab);
+        QVERIFY(input->text().startsWith("/log Search fixture"));
+        QTest::keyClick(input,Qt::Key_Return);
+        QCOMPARE(router->currentIndex(),6);
+        auto* logText = window.findChild<QPlainTextEdit*>("log_entries");
+        QVERIFY(logText && logText->toPlainText().contains("unique TLS message"));
+        QVERIFY(logText->textCursor().selectedText().contains("unique TLS"));
+        window.navigateTo(2);
+        window.findChild<QLineEdit*>("configuration_template_name")->setText("Search fixture graph");
+        window.findChild<QPushButton*>("configuration_template_save")->click();
+        enter("/config fixture");
+        QCOMPARE(router->currentIndex(),2);
+        auto* templates = window.findChild<QListWidget*>("configuration_templates");
+        QVERIFY(templates && templates->currentItem());
+        QCOMPARE(templates->currentItem()->text(),QStringLiteral("Search fixture graph"));
+        const auto graphBefore = window.editor()->commands()->graph().toJson();
+        QTemporaryDir sources;
+        QVERIFY(sources.isValid());
+        const auto sourcePath=sources.filePath("Search fixture source.png");
+        QImage source(16,16,QImage::Format_RGB32); source.fill(Qt::blue);
+        QVERIFY(source.save(sourcePath));
+        ffmpegpp::model::PipelineGraph graph;
+        graph.nodes.emplace_back("input",ffmpegpp::model::PipelineStepType::start,ffmpegpp::model::Json{{"file_media_type","image"}});
+        graph.nodes.emplace_back("output",ffmpegpp::model::PipelineStepType::output);
+        graph.connections.emplace_back("edge","input","output");
+        auto* queue = window.findChild<TaskQueue*>();
+        QString error;
+        const auto ids=queue->enqueueGraph(graph,sourcePath,&error);
+        const auto cleanup = qScopeGuard([queue,ids] { for (const auto& id : ids) queue->removeTask(id); });
+        QVERIFY2(!ids.isEmpty(),qPrintable(error));
+        enter("/queue Search fixture source");
+        QCOMPARE(router->currentIndex(),1);
+        auto* table = window.findChild<QTableWidget*>("task_queue_table");
+        QVERIFY(table && table->currentItem());
+        QCOMPARE(table->item(table->currentRow(),0)->data(Qt::UserRole).toString(),ids.first());
+        QCOMPARE(queue->activeCount(),0);
+        QCOMPARE(queue->tasks().last().status,TaskStatus::pending);
+        QCOMPARE(window.editor()->commands()->graph().toJson(),graphBefore);
+        enter("/queue");
+        QCOMPARE(router->currentIndex(),1);
+        QVERIFY(!window.findChild<TaskQueue*>()->isScheduling());
+        enter("/task"); QCOMPARE(router->currentIndex(),0);
+        enter("/about");
+        auto* version = window.findChild<QDialog*>("version_window");
+        QVERIFY(version && version->isVisible()); version->close();
     }
 
     void homeSearchOpensRecentProject() {
@@ -1058,6 +1210,24 @@ private slots:
             const auto& plan = queue->tasks().last().plan;
             QCOMPARE(plan.inputPath, editor->sourcePath());
             QVERIFY(plan.sourceGraph == editor->commands()->graph().toJson());
+            QCOMPARE(queue->activeCount(), 0);
+            QVERIFY(!queue->isScheduling());
+            QCOMPARE(queue->tasks().last().status, TaskStatus::pending);
+        }
+        auto* table = window.findChild<QTableWidget*>("task_queue_table");
+        QVERIFY(table);
+        const auto directory = qEnvironmentVariable("FFMPEGPP_RESUME_ARTIFACTS");
+        if (!directory.isEmpty()) {
+            QVERIFY(QDir().mkpath(directory));
+            for (const auto& size : {QSize(1180, 760), QSize(760, 620)}) {
+                window.resize(size);
+                table->clearSelection();
+                QTest::qWait(150);
+                QVERIFY(window.grab().save(directory + QStringLiteral("/queue-shell-%1.png").arg(size.width())));
+                table->selectRow(0);
+                QTest::qWait(80);
+                QVERIFY(window.grab().save(directory + QStringLiteral("/queue-selected-%1.png").arg(size.width())));
+            }
         }
     }
 

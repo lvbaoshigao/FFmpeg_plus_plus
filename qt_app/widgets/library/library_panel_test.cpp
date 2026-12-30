@@ -195,7 +195,7 @@ private slots:
         NodeLibraryPanel panel(nullptr, QStringLiteral("layout-large-font"));
         panel.setPluginEntries({
             {"long", "plugin:long", QString(160, QLatin1Char('W')), "Long", QString(160, QLatin1Char('M')), "plugin", {}, {}},
-            {"zh", "plugin:zh", "中文插件名称与说明", "Chinese", "长说明会在列表行中省略，并可通过预览读取。", "plugin", {}, {}},
+            {"zh", "plugin:zh", "中文插件名称与说明", "Chinese", "长说明应在列表行中换行并保持完整显示。", "plugin", {}, {}},
             {"short", "plugin:short", "短", "Short", "短说明", "plugin", {}, {}}
         });
         panel.setCategory("plugin");
@@ -224,6 +224,17 @@ private slots:
                     QVERIFY(rect.left() >= 0);
                     QVERIFY(rect.right() < view->viewport()->width());
                     QVERIFY(!view->itemWidget(view->item(row)));
+                    auto titleFont = view->font();
+                    titleFont.setWeight(QFont::DemiBold);
+                    const int textWidth = qMax(1, rect.width() - view->fontMetrics().height() - 34);
+                    const int flags = Qt::TextWordWrap | Qt::TextWrapAnywhere;
+                    const int titleHeight = QFontMetrics(titleFont).boundingRect(QRect(0, 0, textWidth, 100000),
+                        flags, view->item(row)->data(Qt::UserRole + 1).toString()).height();
+                    int expected = titleHeight + 16;
+                    if (mode == NodeLibraryPanel::ElementLayout::List)
+                        expected += view->fontMetrics().boundingRect(QRect(0, 0, textWidth, 100000),
+                            flags, view->item(row)->data(Qt::UserRole + 2).toString()).height() + 6;
+                    QVERIFY2(rect.height() >= expected, qPrintable(QStringLiteral("row %1 needs %2, has %3").arg(row).arg(expected).arg(rect.height())));
                 }
                 QCOMPARE(view->horizontalScrollBar()->maximum(), 0);
             }

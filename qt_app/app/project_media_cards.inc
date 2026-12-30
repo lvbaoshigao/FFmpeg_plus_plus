@@ -31,17 +31,22 @@ QString detailsText(const MediaRecord& record) {
 
 // Decode one local frame in a worker. Keep the thumbnail in memory and never
 // open network inputs. A failed or timed-out decode falls back to a type icon.
-QImage thumbnail(const QString& path, const QString& program) {
+QImage thumbnail(const QString& path, const QString& program, const std::shared_ptr<std::atomic_bool>& cancelled) {
+    if (cancelled->load()) return {};
     const QSize bounds(192, 128);
     if (extensionKind(path) == QStringLiteral("image")) {
         QImageReader reader(path);
         const auto size = reader.size();
         if (size.isEmpty()) return {};
-        reader.setAutoTransform(true);
-        reader.setScaledSize(size.scaled(bounds, Qt::KeepAspectRatio));
-        return reader.read();
+        // Decoders without scaled decoding may allocate the full source first.
+        // Very large artwork uses the media-tool path below with a bounded frame.
+        if (reader.supportsOption(QImageIOHandler::ScaledSize) || qint64(size.width()) * size.height() <= 16 * 1024 * 1024) {
+            reader.setAutoTransform(true);
+            reader.setScaledSize(size.scaled(bounds, Qt::KeepAspectRatio));
+            return reader.read();
+        }
     }
-    if (program.isEmpty()) return {};
+    if (program.isEmpty() || cancelled->load()) return {};
     QProcess ffmpeg;
     ffmpeg.setStandardInputFile(QProcess::nullDevice());
     ffmpeg.setStandardErrorFile(QProcess::nullDevice());
@@ -49,11 +54,16 @@ QImage thumbnail(const QString& path, const QString& program) {
                            "-i", path, "-map", "0:v:0", "-an", "-frames:v", "1", "-vf",
                            "scale=192:128:force_original_aspect_ratio=decrease", "-threads", "1", "-c:v", "png",
                            "-f", "image2pipe", "pipe:1"});
-    if (!ffmpeg.waitForFinished(5000)) {
-        ffmpeg.kill();
-        ffmpeg.waitForFinished(1000);
-        return {};
+    QElapsedTimer elapsed;
+    elapsed.start();
+    while (!ffmpeg.waitForFinished(100)) {
+        if (cancelled->load() || elapsed.elapsed() >= 5000 || ffmpeg.state() == QProcess::NotRunning) {
+            ffmpeg.kill();
+            ffmpeg.waitForFinished(1000);
+            return {};
+        }
     }
+    if (cancelled->load()) return {};
     return ffmpeg.exitStatus() == QProcess::NormalExit && ffmpeg.exitCode() == 0
         ? QImage::fromData(ffmpeg.readAllStandardOutput(), "PNG") : QImage{};
 }
@@ -85,7 +95,19 @@ struct Layout {
 
 class Delegate final : public QStyledItemDelegate {
 public:
-    explicit Delegate(QListWidget* view) : QStyledItemDelegate(view), view_(view) {}
+    explicit Delegate(QListWidget* view) : QStyledItemDelegate(view), view_(view) {
+        view->installEventFilter(this);
+    }
+    ~Delegate() override { if (cancelled_) cancelled_->store(true); }
+    void releaseFrames() {
+        if (cancelled_) cancelled_->store(true);
+        frames_.clear();
+        view_->setProperty("thumbnailCacheKiB", 0);
+    }
+    bool eventFilter(QObject* watched, QEvent* event) override {
+        if (watched == view_ && event->type() == QEvent::Hide) releaseFrames();
+        return QStyledItemDelegate::eventFilter(watched, event);
+    }
     bool selecting = false;
     QString confirming;
     Hit pressed = Hit::None;
@@ -225,18 +247,27 @@ public:
     }
 private:
     void fetchFrame(const QString& key, const QString& path) const {
+        if (!view_->isVisible()) return;
         decoding_ = true;
+        cancelled_ = std::make_shared<std::atomic_bool>(false);
+        const auto cancelled = cancelled_;
         auto* watcher = new QFutureWatcher<QImage>(view_);
-        connect(watcher, &QFutureWatcher<QImage>::finished, this, [this, watcher, key] {
-            frames_.insert(key, new QImage(watcher->result()));
+        connect(watcher, &QFutureWatcher<QImage>::finished, this, [this, watcher, key, cancelled] {
+            if (!cancelled->load() && view_->isVisible()) {
+                auto image = watcher->result();
+                const int cost = int(qMax<qint64>(1, (image.sizeInBytes() + 1023) / 1024));
+                frames_.insert(key, new QImage(std::move(image)), cost);
+                view_->setProperty("thumbnailCacheKiB", frames_.totalCost());
+            }
             watcher->deleteLater();
             decoding_ = false;
             view_->viewport()->update();
         });
-        watcher->setFuture(QtConcurrent::run(thumbnail, path, resolvedRuntimePaths(loadRuntimeSettings()).ffmpeg));
+        watcher->setFuture(QtConcurrent::run(thumbnail, path, resolvedRuntimePaths(loadRuntimeSettings()).ffmpeg, cancelled));
     }
     QListWidget* view_;
-    mutable QCache<QString, QImage> frames_{128};
+    mutable QCache<QString, QImage> frames_{4096}; // KiB, bounded by decoded bytes.
+    mutable std::shared_ptr<std::atomic_bool> cancelled_;
     mutable bool decoding_ = false;
 };
 

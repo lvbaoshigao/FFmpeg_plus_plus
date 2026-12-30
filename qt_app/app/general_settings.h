@@ -56,6 +56,8 @@ void reloadPluginLanguages();
 // Verified language packs overlay translated labels with a built-in fallback.
 // Localize templates BEFORE substituting user data. Never translate values.
 [[nodiscard]] QString localize(const QString& text);
+// Returns built-in bilingual UI vocabulary only. Unknown or user-owned text is rejected.
+[[nodiscard]] QString builtInUiVocabulary(const QString& text);
 // Render a canonical UI template once and again on LanguageChange. Arguments
 // remain opaque, including percent placeholders, paths, model names and drafts.
 // Call again whenever the state/arguments change. Does not add search keywords.

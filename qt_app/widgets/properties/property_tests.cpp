@@ -1,5 +1,6 @@
 #include "json_qdebug.h"
 #include "property_panel.h"
+#include "theme.h"
 #include <QtTest>
 #include <QCheckBox>
 #include <QComboBox>
@@ -37,6 +38,39 @@ private slots:
             }
         }
         QVERIFY(!NodeFormSchema::hasForm(PipelineStepType::unknown));
+    }
+    void captionsStayVisibleWithoutEmptyFormRows() {
+        for (const auto mode : {ffmpegpp::theme::Mode::light, ffmpegpp::theme::Mode::gray}) {
+            ffmpegpp::theme::apply(*qApp, mode);
+            for (const int width : {280, 640}) {
+                PipelineGraph graph({PipelineNode("v", PipelineStepType::audioVolume)});
+                PropertyPanel panel;
+                panel.resize(width, 520);
+                panel.setGraph(&graph);
+                panel.setSelectedNodeIds({"v"});
+                panel.show();
+                QCoreApplication::processEvents();
+                for (const auto* key : {"node_name", "node_color", "volume_db"}) {
+                    auto* caption = panel.findChild<QLabel*>(QStringLiteral("label_") + key);
+                    auto* control = panel.findChild<QLineEdit*>(QStringLiteral("field_") + key);
+                    auto* row = panel.findChild<QWidget*>(QStringLiteral("row_") + key);
+                    QVERIFY(caption && control && row);
+                    QVERIFY(caption->isVisible());
+                    QVERIFY(caption->width() > 0);
+                    QVERIFY(caption->height() >= caption->fontMetrics().height());
+                    QVERIFY(caption->height() <= caption->fontMetrics().height() * 2 + 2);
+                    QVERIFY(row->rect().contains(caption->geometry()));
+                    QVERIFY(row->rect().contains(control->geometry()));
+                    QVERIFY(control->y() >= caption->geometry().bottom());
+                    QVERIFY(control->y() - caption->geometry().bottom() <= 8);
+                    QVERIFY(row->height() <= caption->height() + control->height() + 16);
+                }
+                auto* scroll = panel.findChild<QScrollArea*>("properties_scroll");
+                QVERIFY(scroll);
+                QCOMPARE(scroll->horizontalScrollBar()->maximum(), 0);
+                QCOMPARE(scroll->verticalScrollBar()->maximum(), 0);
+            }
+        }
     }
     void liveWriteAndValidation() {
         PipelineGraph graph({PipelineNode("v",PipelineStepType::audioVolume)});PropertyPanel panel;panel.setGraph(&graph);panel.setSelectedNodeIds({"v"});

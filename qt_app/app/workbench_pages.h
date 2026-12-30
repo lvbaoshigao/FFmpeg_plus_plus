@@ -24,6 +24,8 @@ QWidget* createConfigurationPage(EditorWorkspace* editor, QWidget* parent,
                                  std::function<void()> openEditor,
                                  std::function<void()> returnToProject = {});
 QWidget* createSettingsPage(EditorWorkspace* editor, QWidget* parent, TaskQueue* queue = nullptr);
+// Select a settings result after filtering, including a nested card or control.
+void locateSettingsSearchResult(QWidget* page, const QString& panelId);
 QWidget* createLogPage(EditorWorkspace* editor, QWidget* parent,
                        std::function<void()> openSettings);
 // Pure built-in page vocabulary shared with the application translator.

@@ -36,7 +36,7 @@ set(FFMPEGPP_QT_AREAS
     widgets/library widgets/properties widgets/forms tests
 )
 foreach(area IN LISTS FFMPEGPP_QT_AREAS)
-    if(FFMPEGPP_STANDALONE_SHELL AND area STREQUAL "tests")
+    if(area STREQUAL "tests" AND (FFMPEGPP_STANDALONE_SHELL OR NOT BUILD_TESTING))
         continue()
     endif()
     if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/${area}/CMakeLists.txt")
@@ -74,12 +74,28 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     execute_process(COMMAND "${_qt_qmake}" -query QT_INSTALL_PLUGINS OUTPUT_VARIABLE _qt_plugins OUTPUT_STRIP_TRAILING_WHITESPACE COMMAND_ERROR_IS_FATAL ANY)
     file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/qt-install.conf" "[Paths]\nPrefix=../lib/ffmpegpp/qt\nPlugins=plugins\n")
     install(FILES "${CMAKE_CURRENT_BINARY_DIR}/qt-install.conf" DESTINATION bin RENAME qt.conf)
-    install(FILES "${_qt_plugins}/platforms/libqoffscreen.so" "${_qt_plugins}/platforms/libqxcb.so" DESTINATION lib/ffmpegpp/qt/plugins/platforms)
+    find_package(OpenSSL REQUIRED)
+    set(_qt_deployed_plugins
+        "${_qt_plugins}/platforms/libqoffscreen.so"
+        "${_qt_plugins}/platforms/libqxcb.so"
+        "${_qt_plugins}/tls/libqopensslbackend.so")
+    foreach(_plugin IN LISTS _qt_deployed_plugins)
+        if(NOT EXISTS "${_plugin}")
+            message(FATAL_ERROR "Required Qt runtime plugin is missing: ${_plugin}")
+        endif()
+        get_filename_component(_category "${_plugin}" DIRECTORY)
+        get_filename_component(_category "${_category}" NAME)
+        install(FILES "${_plugin}" DESTINATION "lib/ffmpegpp/qt/plugins/${_category}")
+    endforeach()
     install(RUNTIME_DEPENDENCY_SET ffmpegpp_runtime
         PRE_EXCLUDE_REGEXES "^linux-vdso" "^ld-linux" "^lib(c|m|pthread|dl|rt|resolv)\\.so"
         LIBRARY DESTINATION lib/ffmpegpp)
-    install(CODE "file(GET_RUNTIME_DEPENDENCIES LIBRARIES \"${_qt_plugins}/platforms/libqoffscreen.so\" \"${_qt_plugins}/platforms/libqxcb.so\" RESOLVED_DEPENDENCIES_VAR _platform_deps PRE_EXCLUDE_REGEXES \"^linux-vdso\" \"^ld-linux\" \"^lib(c|m|pthread|dl|rt|resolv)\\\\.so\")
-foreach(_dep IN LISTS _platform_deps)
+    # OpenSSL is loaded dynamically by Qt. Inspecting only the executable's
+    # DT_NEEDED entries cannot discover the TLS backend or its crypto libraries.
+    install(CODE "file(GET_RUNTIME_DEPENDENCIES LIBRARIES \"${_qt_plugins}/platforms/libqoffscreen.so\" \"${_qt_plugins}/platforms/libqxcb.so\" \"${_qt_plugins}/tls/libqopensslbackend.so\" \"${OPENSSL_SSL_LIBRARY}\" \"${OPENSSL_CRYPTO_LIBRARY}\" RESOLVED_DEPENDENCIES_VAR _plugin_deps PRE_EXCLUDE_REGEXES \"^linux-vdso\" \"^ld-linux\" \"^lib(c|m|pthread|dl|rt|resolv)\\\\.so\")
+list(APPEND _plugin_deps \"${OPENSSL_SSL_LIBRARY}\" \"${OPENSSL_CRYPTO_LIBRARY}\")
+list(REMOVE_DUPLICATES _plugin_deps)
+foreach(_dep IN LISTS _plugin_deps)
  file(INSTALL DESTINATION \"\${CMAKE_INSTALL_PREFIX}/lib/ffmpegpp\" TYPE SHARED_LIBRARY FOLLOW_SYMLINK_CHAIN FILES \"\${_dep}\")
 endforeach()")
 endif()
@@ -91,6 +107,10 @@ if(BUILD_TESTING AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
     find_package(Python3 REQUIRED COMPONENTS Interpreter)
     add_test(NAME packaging_linux_metadata COMMAND "${Python3_EXECUTABLE}" "${PROJECT_SOURCE_DIR}/build/linux/test_build_deb.py")
     set_tests_properties(packaging_linux_metadata PROPERTIES ENVIRONMENT "PYTHONDONTWRITEBYTECODE=1")
+    foreach(_suite IN ITEMS desktop_payload desktop_optimizations)
+        add_test(NAME packaging_${_suite} COMMAND "${Python3_EXECUTABLE}" "${PROJECT_SOURCE_DIR}/build/test_${_suite}.py")
+        set_tests_properties(packaging_${_suite} PROPERTIES ENVIRONMENT "PYTHONDONTWRITEBYTECODE=1" TIMEOUT 120)
+    endforeach()
 endif()
 
 # Ship the one non-English built-in Qt widget catalog with relocatable bundles.

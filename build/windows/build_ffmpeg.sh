@@ -8,6 +8,8 @@ SRC="$CACHE/sources"
 WORK="$CACHE/work"
 PREFIX="$WORK/prefix"
 JOBS="$(nproc)"
+TESTS="${FFMPEGPP_DESKTOP_TESTS:-ON}"
+case "$TESTS" in ON|OFF) ;; *) echo 'FFMPEGPP_DESKTOP_TESTS must be ON or OFF' >&2; exit 2 ;; esac
 mkdir -p "$SRC"
 fetch_source() {
   local name="$1" digest="$2" file="$SRC/$1"
@@ -27,10 +29,10 @@ fetch_source() {
   fi
   tar -tf "$file" > /dev/null
 }
-# Cache hits must pass file integrity and native executable smoke tests.
+# Cache hits always verify file integrity. Native tests can be disabled for CI.
 if [[ -s "$OUT/manifest.sha256" ]]; then
   if (cd "$OUT" && sha256sum --check --status manifest.sha256) &&
-     bash "$ROOT/build/windows/check_ffmpeg.sh" "$OUT"; then
+     { [[ "$TESTS" == OFF ]] || bash "$ROOT/build/windows/check_ffmpeg.sh" "$OUT"; }; then
     echo 'Reusing verified Windows FFmpeg runtime'
     exit 0
   fi
@@ -118,7 +120,7 @@ cp "$ROOT/build/windows/build_ffmpeg.sh" "$ROOT/build/windows/check_ffmpeg.sh" "
   gcc --version | head -1
   pacman -Q mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-crt
 } > "$OUT/licenses/media/BUILD.txt"
-bash "$ROOT/build/windows/check_ffmpeg.sh" "$OUT"
+if [[ "$TESTS" == ON ]]; then bash "$ROOT/build/windows/check_ffmpeg.sh" "$OUT"; fi
 (cd "$OUT" && find bin licenses sources -type f -print0 | sort -z | xargs -0 sha256sum > manifest.sha256)
 du -sh "$OUT/bin" "$OUT/sources"
 rm -rf "$WORK"

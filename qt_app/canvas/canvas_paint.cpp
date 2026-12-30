@@ -1,5 +1,6 @@
 #include "canvas_view.h"
 #include "canvas_style.h"
+#include "icons.h"
 #include <QPainter>
 #include <QPaintEvent>
 #include <algorithm>
@@ -239,6 +240,8 @@ void CanvasView::paintGateSymbol(QPainter& painter, const Node& node, QRectF are
     if (!node.gateType || area.width() < 8 || area.height() < 8) return;
     using Gate = model::LogicGateType;
     const auto gate = *node.gateType;
+    if (gateStandard_ == GateStandard::ansi && theme::drawLogicGate(painter,
+        QString::fromStdString(model::logicGateName(gate)), area, node.mediaColor)) return;
     painter.save();
     painter.setPen(QPen(node.mediaColor, 1.4, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
     painter.setBrush(Qt::NoBrush);
@@ -259,6 +262,12 @@ void CanvasView::paintGateSymbol(QPainter& painter, const Node& node, QRectF are
         const auto center = area.center();
         const double radius = (std::min)(area.width(), area.height()) * 0.35;
         painter.drawEllipse(center, radius, radius);
+        for (int tick=0; tick<12; ++tick) {
+            const double angle = tick * 3.141592653589793 / 6.;
+            const double inner = radius * (tick % 3 == 0 ? .70 : .80);
+            painter.drawLine(center + QPointF(std::sin(angle)*inner, -std::cos(angle)*inner),
+                center + QPointF(std::sin(angle)*radius*.92, -std::cos(angle)*radius*.92));
+        }
         painter.drawLine(center, center - QPointF(0, radius * 0.55));
         painter.drawLine(center, center + QPointF(radius * 0.55, 0));
         painter.restore();

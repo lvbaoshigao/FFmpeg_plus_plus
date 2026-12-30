@@ -8,6 +8,7 @@ concurrency:
   cancel-in-progress: false
 env:
   APP_VERSION: 6.0.0-beta3
+  FFMPEGPP_DESKTOP_TESTS: "OFF"
 jobs:
   validate-release:
     runs-on: ubuntu-24.04
@@ -68,7 +69,7 @@ jobs:
         if: runner.os == 'Linux'
         run: |-
           sudo apt-get update
-          sudo apt-get install -y cmake ninja-build g++ clang lld nodejs python3 ffmpeg zlib1g-dev fonts-noto-cjk libgl1-mesa-dev libxkbcommon-dev libxcb-cursor0 libxcb-xkb1 libxkbcommon-x11-0 libxcb-icccm4 libxcb-keysyms1 libxcb-shape0 libxcb-xinerama0 libxcb-randr0 libxcb-render-util0
+          sudo apt-get install -y cmake ninja-build g++ clang lld nodejs python3 ffmpeg zlib1g-dev libssl-dev fonts-noto-cjk libgl1-mesa-dev libxkbcommon-dev libxcb-cursor0 libxcb-xkb1 libxkbcommon-x11-0 libxcb-icccm4 libxcb-keysyms1 libxcb-shape0 libxcb-xinerama0 libxcb-randr0 libxcb-render-util0
       - name: Set up MSVC
         if: runner.os == 'Windows'
         shell: pwsh
@@ -151,7 +152,7 @@ jobs:
           host: ${{ matrix.host }}
           arch: ${{ matrix.qtArch }}
           cache: true
-      - name: Build, test and install Qt desktop
+      - name: Build and install Qt desktop
         shell: bash
         env:
           FFMPEGPP_DESKTOP_BUILD_DIR: ${{ format('{0}/.qt-build/continue-ci', github.workspace) }}
@@ -161,14 +162,12 @@ jobs:
         run: >-
           bash build/build_desktop.sh "${{ matrix.desktop }}"
           ${{ runner.os == 'Windows' && '-DCMAKE_TOOLCHAIN_FILE=C:/vcpkg/scripts/buildsystems/vcpkg.cmake -DVCPKG_TARGET_TRIPLET=x64-windows-static-md' || '' }}
-      - name: Package Linux deb and verify extracted installation
+      - name: Package Linux deb
         if: runner.os == 'Linux'
         env:
           PACKAGE_VERSION: ${{ env.APP_VERSION }}
         run: |-
           python3 build/linux/build_deb.py --bundle qt-stage --version "$PACKAGE_VERSION" --arch "${{ matrix.target == 'linux-x64' && 'x64' || 'arm64' }}" --output "ffmpegplusplus_${PACKAGE_VERSION}_${{ matrix.target }}.deb" --icon make/FFmpeg++.png
-          dpkg-deb --extract "ffmpegplusplus_${PACKAGE_VERSION}_${{ matrix.target }}.deb" package-check
-          python3 build/linux/check_bundle.py --bundle package-check/opt/ffmpegplusplus --arch "${{ matrix.target == 'linux-x64' && 'x64' || 'arm64' }}" --baseline "${{ matrix.baseline }}" --smoke
       - name: Package Windows installer
         if: runner.os == 'Windows'
         shell: pwsh

@@ -105,11 +105,15 @@ void CanvasView::setGraph(const model::PipelineGraph& graph) {
         if (node.gate) node.gateType = model::logicGateFromName(source.gateType.value_or(""));
         node.hidden = hidden.contains(node.id);
         const bool narrow = source.type == model::PipelineStepType::start || source.type == model::PipelineStepType::output;
-        const double bodyWidth = node.gate ? 64 : narrow ? 150 : 200;
-        node.rect = {source.x, source.y, bodyWidth + 36, node.gate ? 64.0 : 68.0};
         const auto customName = source.params.find("node_name");
         const auto label = customName != source.params.end() && customName->is_string()
             ? text(customName->get_ref<const std::string&>()) : QString();
+        const auto gateTitle = label.isEmpty() ? text(source.gateType.value_or("?")) : label;
+        // Keep compact symbols while leaving enough room for every built-in
+        // gate identifier and ordinary user labels. Port positions follow this width.
+        const double bodyWidth = node.gate ? std::clamp(std::ceil(QFontMetricsF(badgeFont_).horizontalAdvance(gateTitle)) + 24., 64., 240.)
+            : narrow ? 150 : 200;
+        node.rect = {source.x, source.y, bodyWidth + 36, node.gate ? 64.0 : 68.0};
         if (node.gate || !label.isEmpty()) {
             const auto title = label.isEmpty() ? text(source.gateType.value_or("?")) : label;
             auto& cache = customTitles[node.gate ? 0 : narrow ? 1 : 2];

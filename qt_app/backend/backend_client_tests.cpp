@@ -360,10 +360,12 @@ int main() {
     FakeBackend backend(50ms);
     check(backend.init(), "fake backend init");
 
-    backend.enqueueResponse(R"({"id":"second","success":true})");
-    backend.enqueueResponse(R"({"id":"first","success":true})");
     auto first = backend.request(request("first"));
     auto second = backend.request(request("second"));
+    // Submit both requests before delivering responses. A fast dispatcher can
+    // otherwise consume the second response before that ID has been registered.
+    backend.enqueueResponse(R"({"id":"second","success":true})");
+    backend.enqueueResponse(R"({"id":"first","success":true})");
     const auto secondResult = wait(second, "Fake out-of-order second");
     const auto firstResult = wait(first, "Fake out-of-order first");
     check(secondResult.ok() && secondResult.value()->id == "second", "responses dispatch by id");

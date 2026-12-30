@@ -77,6 +77,14 @@ public:
         case Icon::Updates: paintTabler(painter, symbol_, "cloud-download"); break;
         case Icon::Logs: box(5,3,14,18); line(8,8,16,8); line(8,12,16,12); line(8,16,13,16); break;
         case Icon::Exit: paintTabler(painter, symbol_, "power"); break;
+        case Icon::LogicAnd: paintTabler(painter, symbol_, "logic-and"); break;
+        case Icon::LogicOr: paintTabler(painter, symbol_, "logic-or"); break;
+        case Icon::LogicNot: paintTabler(painter, symbol_, "logic-not"); break;
+        case Icon::LogicNand: paintTabler(painter, symbol_, "logic-nand"); break;
+        case Icon::LogicNor: paintTabler(painter, symbol_, "logic-nor"); break;
+        case Icon::LogicXor: paintTabler(painter, symbol_, "logic-xor"); break;
+        case Icon::LogicXnor: paintTabler(painter, symbol_, "logic-xnor"); break;
+
         case Icon::Import: paintTabler(painter, symbol_, "file-import"); break;
         case Icon::Export: paintTabler(painter, symbol_, "file-export"); break;
         case Icon::Market: paintTabler(painter, symbol_, "building-store"); break;
@@ -149,6 +157,35 @@ private:
 QIcon appIcon() {
     initializeFfmpegppThemeAppIconResource();
     return QIcon(QStringLiteral(":/ffmpegpp/app-icon.png"));
+}
+
+namespace {
+const char* gateResource(const QString& name, Icon* symbol) {
+    static constexpr const char* names[] = {"and", "or", "not", "nand", "nor", "xor", "xnor"};
+    for (int i=0; i<7; ++i) if (name == QLatin1String(names[i])) {
+        *symbol = static_cast<Icon>(int(Icon::LogicAnd) + i);
+        static constexpr const char* resources[] = {"logic-and", "logic-or", "logic-not", "logic-nand", "logic-nor", "logic-xor", "logic-xnor"};
+        return resources[i];
+    }
+    return nullptr;
+}
+}
+QIcon logicGateIcon(const QString& name) {
+    Icon symbol;
+    return gateResource(name, &symbol) ? icon(symbol) : icon(Icon::Node);
+}
+bool drawLogicGate(QPainter& painter, const QString& name, const QRectF& bounds, QColor color) {
+    Icon symbol;
+    const auto* resource = gateResource(name, &symbol);
+    if (!resource || bounds.isEmpty()) return false;
+    painter.save();
+    const auto side = qMin(bounds.width(), bounds.height());
+    painter.translate(bounds.center() - QPointF(side/2, side/2));
+    painter.scale(side/24., side/24.);
+    painter.setPen(color);
+    paintTabler(&painter, symbol, resource);
+    painter.restore();
+    return true;
 }
 
 QIcon icon(Icon symbol) { return QIcon(new OutlineIconEngine(symbol)); }

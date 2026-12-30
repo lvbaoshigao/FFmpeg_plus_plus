@@ -356,7 +356,11 @@ void PropertyPanel::rebuild() {
     contextHint->setWordWrap(true);contextHint->setTextFormat(Qt::PlainText);form_->addRow(contextHint);
     for (auto* label : body_->findChildren<QLabel*>()) {
         auto policy = label->sizePolicy();
-        policy.setHorizontalPolicy(QSizePolicy::Ignored);
+        int row = -1;
+        QFormLayout::ItemRole role;
+        form_->getWidgetPosition(label, &row, &role);
+        policy.setHorizontalPolicy(row >= 0 && role == QFormLayout::LabelRole
+            ? QSizePolicy::Preferred : QSizePolicy::Ignored);
         label->setSizePolicy(policy); // Preserve height-for-width on wrapping labels.
     }
     rebuilding_=false;updateValidation();
@@ -447,12 +451,18 @@ void PropertyPanel::addField(const std::vector<model::PipelineNode*>& nodes,cons
     control->setAccessibleDescription(mixed ? QStringLiteral("选中节点包含多个值。修改将应用到所有选中节点。") : help);
     control->setProperty("fieldHelp", help);
     control->setToolTip(help);
-    auto* label = new QLabel(field.label + (field.required ? QStringLiteral(" *") : QString()), field.kind == FieldKind::choice ? row : body_);
+    auto* label = new QLabel(field.label + (field.required ? QStringLiteral(" *") : QString()), row);
+    label->setObjectName("label_" + QString::fromStdString(field.key));
     label->setTextFormat(Qt::PlainText);
     label->setWordWrap(true);
     label->setBuddy(control);
     if (auto* combo = qobject_cast<QComboBox*>(control)) layout->addLayout(theme::comboRow(combo, label));
-    else if (field.kind == FieldKind::boolean || field.kind == FieldKind::checklist) layout->addWidget(control);
+    else {
+        // A separate form label with an Ignored width can be measured at zero
+        // width. Keep its caption and editor together in one spanning row.
+        layout->insertWidget(0, label);
+        if (field.kind == FieldKind::boolean || field.kind == FieldKind::checklist) layout->addWidget(control);
+    }
     if (field.key == "manual_order" || field.kind == FieldKind::json) {
         auto* helper = new QLabel(help, row);
         helper->setObjectName("help_"+QString::fromStdString(field.key));
@@ -461,8 +471,7 @@ void PropertyPanel::addField(const std::vector<model::PipelineNode*>& nodes,cons
         layout->addWidget(helper);
     }
     layout->addWidget(error);error->setVisible(false);
-    if (field.kind == FieldKind::choice) form_->addRow(row);
-    else form_->addRow(label, row);
+    form_->addRow(row);
 }
 
 void PropertyPanel::writeField(const FormField& field,const J& value) {
