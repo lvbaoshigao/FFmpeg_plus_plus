@@ -7,6 +7,9 @@ qt_add_resources(ffmpegpp_theme ffmpegpp_theme_app_icon
     FILES
         ../../docs/public/images/app-icon.png
         tabler/LICENSE
+        tabler/LICENSE-star-v3.36.0
+        tabler/outline/star.svg
+        tabler/filled/star.svg
         tabler/outline/logic-and.svg
         tabler/outline/logic-or.svg
         tabler/outline/logic-not.svg

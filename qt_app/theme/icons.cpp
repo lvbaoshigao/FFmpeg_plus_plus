@@ -22,14 +22,14 @@ static void initializeFfmpegppThemeAppIconResource() {
 namespace ffmpegpp::theme {
 namespace {
 // Keep the parsed vectors so that each display uses its own device scale.
-void paintTabler(QPainter* painter, Icon symbol, const char* name) {
+void paintTabler(QPainter* painter, Icon symbol, const char* name, const char* variant = "outline") {
     const auto color = painter->pen().color();
     const auto key = (quint64(symbol) << 32) | color.rgba();
     static thread_local QCache<quint64, QSvgRenderer> renderers(64);
     auto* renderer = renderers.object(key);
     if (!renderer) {
         initializeFfmpegppThemeAppIconResource();
-        QFile file(QStringLiteral(":/ffmpegpp/tabler/outline/%1.svg").arg(QLatin1String(name)));
+        QFile file(QStringLiteral(":/ffmpegpp/tabler/%1/%2.svg").arg(QLatin1String(variant), QLatin1String(name)));
         if (!file.open(QIODevice::ReadOnly)) return;
         renderer = new QSvgRenderer(file.readAll().replace("currentColor", color.name().toLatin1()));
         renderers.insert(key, renderer);
@@ -77,6 +77,8 @@ public:
         case Icon::Updates: paintTabler(painter, symbol_, "cloud-download"); break;
         case Icon::Logs: box(5,3,14,18); line(8,8,16,8); line(8,12,16,12); line(8,16,13,16); break;
         case Icon::Exit: paintTabler(painter, symbol_, "power"); break;
+        case Icon::Star: paintTabler(painter, symbol_, "star"); break;
+        case Icon::StarFilled: paintTabler(painter, symbol_, "star", "filled"); break;
         case Icon::LogicAnd: paintTabler(painter, symbol_, "logic-and"); break;
         case Icon::LogicOr: paintTabler(painter, symbol_, "logic-or"); break;
         case Icon::LogicNot: paintTabler(painter, symbol_, "logic-not"); break;
@@ -188,6 +190,15 @@ bool drawLogicGate(QPainter& painter, const QString& name, const QRectF& bounds,
     return true;
 }
 
+void drawFavoriteStar(QPainter& painter, const QRectF& bounds, QColor color, bool filled) {
+    painter.save();
+    const qreal side = qMin(bounds.width(), bounds.height());
+    painter.translate(bounds.x() + (bounds.width() - side) / 2, bounds.y() + (bounds.height() - side) / 2);
+    painter.scale(side / 24, side / 24);
+    painter.setPen(color);
+    paintTabler(&painter, filled ? Icon::StarFilled : Icon::Star, "star", filled ? "filled" : "outline");
+    painter.restore();
+}
 QIcon icon(Icon symbol) { return QIcon(new OutlineIconEngine(symbol)); }
 QIcon primaryIcon(Icon symbol) { return QIcon(new OutlineIconEngine(symbol, true)); }
 }

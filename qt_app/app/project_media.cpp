@@ -879,7 +879,7 @@ private:
     }
     template<class Callback> QPushButton* tool(const QString& name, theme::Icon symbol, Callback callback) {
         auto* result = button({}, name, std::move(callback));
-        result->setFixedSize(38, 36);
+        result->setFixedSize(36, 36);
         result->setIcon(theme::icon(symbol));
         result->setIconSize({19, 19});
         result->setCursor(Qt::PointingHandCursor);

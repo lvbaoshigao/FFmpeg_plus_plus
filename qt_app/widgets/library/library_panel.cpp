@@ -310,7 +310,7 @@ public:
         if (view_->viewMode() == QListView::ListMode) {
             int width = qMax(1, view_->viewport()->width() - view_->spacing() * 2 - iconSize - 30);
             if (index.data(entryFavoriteRole).toBool()) {
-                const int badge = metrics.horizontalAdvance(uiText(QStringLiteral("收藏"))) + 12;
+                const int badge = metrics.height();
                 if (width > badge * 2 + 8) width -= badge + 8;
             }
             const auto title = titleMetrics.boundingRect(QRect(0, 0, width, 100000),
@@ -322,7 +322,7 @@ public:
         }
 
         const int badgeWidth = index.data(entryFavoriteRole).toBool()
-            ? metrics.horizontalAdvance(QStringLiteral("★")) + 8 : 0;
+            ? metrics.height() + 8 : 0;
         const int naturalWidth = titleMetrics.horizontalAdvance(index.data(entryLabelRole).toString())
             + iconSize + 30 + badgeWidth + 4; // Leave space for fractional glyph advances.
         // IconMode must bound even unbroken plugin names to the current viewport.
@@ -376,22 +376,11 @@ public:
         QRect titleRect(content.left(), content.top(),
                         content.width(), titleMetrics.height());
         if (index.data(entryFavoriteRole).toBool()) {
-            const auto badge = traditional ? QStringLiteral("★")
-                : uiText(QStringLiteral("收藏"));
-            const int badgeWidth = metrics.horizontalAdvance(badge) + (traditional ? 0 : 12);
+            const int badgeWidth = metrics.height();
             if (titleRect.width() > badgeWidth * 2 + 8) {
                 const QRect badgeRect(titleRect.right() - badgeWidth + 1, titleRect.top(), badgeWidth, titleRect.height());
-                painter->setFont(itemOption.font);
                 const auto badgeArea = QStyle::visualRect(option.direction, option.rect, badgeRect);
-                if (!traditional) {
-                    auto fill = accent;
-                    fill.setAlpha(24);
-                    painter->setPen(Qt::NoPen);
-                    painter->setBrush(fill);
-                    painter->drawRoundedRect(badgeArea.adjusted(0, -2, 0, 2), 10, 10);
-                }
-                painter->setPen(accent);
-                painter->drawText(badgeArea, Qt::AlignCenter, badge);
+                theme::drawFavoriteStar(*painter, badgeArea, accent, true);
                 titleRect.setRight(badgeRect.left() - 8);
             }
         }
@@ -646,6 +635,8 @@ NodeLibraryPanel::NodeLibraryPanel(QWidget* parent, QString settingsScope)
     favoriteButton_ = new QPushButton(preview);
     favoriteButton_->setProperty("ffmpegpp.i18nData", true);
     favoriteButton_->setObjectName(QStringLiteral("library_favorite"));
+    favoriteButton_->setFixedSize(34, 34);
+    favoriteButton_->setIconSize(QSize(18, 18));
     favoriteButton_->setCheckable(true);
     actions->addWidget(favoriteButton_);
     createButton_ = new QPushButton(theme::primaryIcon(theme::Icon::Plus), QStringLiteral("添加到画布"), preview);
@@ -1053,7 +1044,7 @@ void NodeLibraryPanel::updatePreview(const QString& key) {
     details_->updateGeometry();
     favoriteButton_->setEnabled(selected);
     favoriteButton_->setChecked(selected && favorites_.contains(key));
-    favoriteButton_->setText(favoriteButton_->isChecked() ? QStringLiteral("★") : QStringLiteral("☆"));
+    favoriteButton_->setIcon(theme::icon(favoriteButton_->isChecked() ? theme::Icon::StarFilled : theme::Icon::Star));
     favoriteButton_->setVisible(hasResults);
     createButton_->setVisible(hasResults);
     favoriteButton_->setAccessibleName(uiText(selected && favorites_.contains(key) ? QStringLiteral("取消收藏当前节点") : QStringLiteral("收藏当前节点")));

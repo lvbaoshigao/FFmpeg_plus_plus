@@ -1,8 +1,10 @@
 #include "library_panel.hpp"
 #include "commands.hpp"
+#include "theme.h"
 
 #include <QComboBox>
 #include <QDockWidget>
+#include <QDir>
 #include <QCheckBox>
 #include <QDragEnterEvent>
 #include <QDropEvent>
@@ -50,6 +52,40 @@ private slots:
         QVERIFY(settingsDir_.isValid());
         QSettings::setDefaultFormat(QSettings::IniFormat);
         QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, settingsDir_.path());
+    }
+    void favoriteControlUsesDistinctSvgStatesAndKeepsItsMeaning() {
+        ffmpegpp::theme::applyDark(*qApp);
+        NodeLibraryPanel panel(nullptr, QStringLiteral("favorite-svg-states"));
+        panel.resize(520, 640);
+        panel.setCategory("video");
+        panel.show();
+        auto* view = panel.entryList();
+        const auto key = QStringLiteral("videoReverse");
+        view->setCurrentRow(panel.visibleEntryKeys().indexOf(key));
+        auto* favorite = panel.findChild<QPushButton*>("library_favorite");
+        QVERIFY(favorite && favorite->isVisible() && favorite->isEnabled());
+        QVERIFY(!favorite->isChecked());
+        QVERIFY(favorite->text().isEmpty());
+        QCOMPARE(favorite->width(), favorite->height());
+        const auto outline = favorite->icon().pixmap(24, 24).toImage();
+        QVERIFY(!outline.isNull());
+        const auto capture = [&](const char* name) {
+            const auto directory = qEnvironmentVariable("FFMPEGPP_UI_CAPTURE_DIR");
+            if (directory.isEmpty()) return;
+            QDir().mkpath(directory);
+            QVERIFY(panel.grab().save(QDir(directory).filePath(QString::fromLatin1(name))));
+        };
+        capture("qt-library-star-outline.png");
+        const auto before = favorite->accessibleName();
+        QTest::mouseClick(favorite, Qt::LeftButton);
+        QTRY_VERIFY(favorite->isChecked());
+        QVERIFY(panel.isFavorite(key));
+        QVERIFY(favorite->accessibleName() != before);
+        QVERIFY(favorite->icon().pixmap(24, 24).toImage() != outline);
+        capture("qt-library-star-filled.png");
+        QTest::mouseClick(favorite, Qt::LeftButton);
+        QTRY_VERIFY(!favorite->isChecked());
+        QVERIFY(!panel.isFavorite(key));
     }
     void elementLayoutsHaveDifferentRealGeometryWithoutReplacingItems() {
         NodeLibraryPanel panel(nullptr, QStringLiteral("layout-geometry"));
@@ -263,6 +299,9 @@ private slots:
         }
         view->setCurrentRow(view->count() - 1);
         QTRY_VERIFY(media->isVisible() && add->isVisible() && favorite->isVisible());
+        QVERIFY(favorite->text().isEmpty());
+        QVERIFY(!favorite->icon().isNull());
+        QCOMPARE(favorite->width(), favorite->height());
         QTRY_VERIFY(view->viewport()->rect().contains(view->visualItemRect(view->currentItem())));
         QVERIFY(!add->isEnabled());
         QVERIFY(view->height() >= 2 * view->fontMetrics().height());

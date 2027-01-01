@@ -61,6 +61,73 @@ private slots:
         QSettings::setPath(QSettings::IniFormat,QSettings::SystemScope,settingsDirectory_.filePath("system"));
     }
     void init() { QSettings settings; settings.clear(); settings.sync(); QCOMPARE(settings.status(),QSettings::NoError); }
+    void captionTextSharesACentreAndSingleActionButtonsAreRound() {
+        QSettings().setValue("ui/reducedMotion", true);
+        const auto originalFont = qApp->font();
+        const auto restore = qScopeGuard([&] {
+            qApp->setFont(originalFont);
+            ffmpegpp::app::applyApplicationLanguage("zh");
+        });
+        for (const auto& language : {QStringLiteral("zh"), QStringLiteral("en")}) {
+            QVERIFY(ffmpegpp::app::applyApplicationLanguage(language));
+            for (const int points : {11, 18}) {
+                auto font = originalFont;
+                font.setPointSize(points);
+                qApp->setFont(font);
+                ffmpegpp::app::MainWindow window;
+                window.resize(1180, 700);
+                window.show();
+                QCoreApplication::processEvents();
+                auto* bar = window.menuBar();
+                const int centre = bar->rect().center().y();
+                for (auto* action : bar->actions()) {
+                    if (!action->isVisible()) continue;
+                    const auto area = bar->actionGeometry(action);
+                    QVERIFY2(bar->rect().contains(area),
+                        qPrintable(QStringLiteral("%1 %2pt action=%3 bar=(%4,%5 %6x%7) action=(%8,%9 %10x%11) font=%12 style=%13")
+                            .arg(language).arg(points).arg(action->text())
+                            .arg(bar->rect().x()).arg(bar->rect().y()).arg(bar->rect().width()).arg(bar->rect().height())
+                            .arg(area.x()).arg(area.y()).arg(area.width()).arg(area.height())
+                            .arg(bar->fontMetrics().height()).arg(bar->styleSheet())));
+                    QVERIFY2(qAbs(area.center().y() - centre) <= 2, qPrintable(action->text()));
+                    QVERIFY(area.height() >= bar->fontMetrics().height());
+                }
+                for (auto corner : {Qt::TopLeftCorner, Qt::TopRightCorner}) {
+                    auto* group = bar->cornerWidget(corner);
+                    QVERIFY(group);
+                    QCOMPARE(group->height(), bar->height());
+                    for (auto* button : group->findChildren<QToolButton*>())
+                        QVERIFY(qAbs(button->mapTo(bar, button->rect().center()).y() - centre) <= 1);
+                }
+                for (const auto* id : {"shell_back", "window_settings"}) {
+                    auto* button = bar->findChild<QToolButton*>(id);
+                    QVERIFY(button);
+                    QCOMPARE(button->width(), button->height());
+                }
+                window.navigateTo(0);
+                auto* add = window.findChild<QPushButton*>("project_media_add");
+                QVERIFY(add);
+                QCOMPARE(add->width(), add->height());
+                window.navigateTo(2);
+                QCoreApplication::processEvents();
+                auto* logs = window.findChild<QToolButton*>("status_logs");
+                QVERIFY(logs && logs->isVisible());
+                QVERIFY(logs->font().pointSizeF() <= 9.1);
+                QVERIFY2(logs->height() <= qMax(logs->fontMetrics().height(), logs->iconSize().height()) + 8,
+                         qPrintable(QStringLiteral("button %1 hint %2 font %3 icon %4 bar %5 style %6")
+                             .arg(logs->height()).arg(logs->sizeHint().height()).arg(logs->fontMetrics().height())
+                             .arg(logs->iconSize().height()).arg(window.statusBar()->height()).arg(logs->styleSheet())));
+                const auto directory = qEnvironmentVariable("FFMPEGPP_UI_CAPTURE_DIR");
+                if (!directory.isEmpty()) {
+                    QDir().mkpath(directory);
+                    QVERIFY(window.grab().save(QDir(directory).filePath(
+                        QStringLiteral("qt-caption-%1-%2.png").arg(language).arg(points))));
+                }
+                QVERIFY2(window.statusBar()->height() <= logs->height() + 6,
+                         qPrintable(QStringLiteral("bar %1 button %2").arg(window.statusBar()->height()).arg(logs->height())));
+            }
+        }
+    }
     void shell_menu_labels() {
         const auto originalFont = qApp->font();
         const auto restore = qScopeGuard([&] {
@@ -372,6 +439,7 @@ private slots:
         }
         auto* file = bar->findChild<QMenu*>("shell_menu_file");
         QVERIFY(file);
+        QCoreApplication::processEvents(); // Settle the caption after the resize-drag above.
         QTest::mouseClick(bar, Qt::LeftButton, Qt::NoModifier, bar->actionGeometry(file->menuAction()).center());
         QTRY_VERIFY(file->isVisible());
         QTest::keyClick(file, Qt::Key_F);

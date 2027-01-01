@@ -13,10 +13,12 @@ enum class Icon {
     Video, Audio, Image, Node, Link, ChevronLeft, ChevronRight, External,
     Clock, Copy, Trash, Close, Warning, Sliders, PanelLeft, PanelRight, Play, Stop,
     Minimize, Maximize, Restore, WindowClose, Pause, More, Upload, Refresh, Market, Select, Keyboard,
-    Assistant, Storage, Updates, Logs, Exit,
+    Assistant, Storage, Updates, Logs, Exit, Star, StarFilled,
     LogicAnd, LogicOr, LogicNot, LogicNand, LogicNor, LogicXor, LogicXnor
 };
 [[nodiscard]] QIcon icon(Icon symbol);
+// Tabler Icons v3.36.0, MIT; the same SVGs are used by favorite badges and controls.
+void drawFavoriteStar(QPainter& painter, const QRectF& bounds, QColor color, bool filled);
 [[nodiscard]] QIcon primaryIcon(Icon symbol);
 [[nodiscard]] QIcon appIcon();
 [[nodiscard]] QIcon logicGateIcon(const QString& name);

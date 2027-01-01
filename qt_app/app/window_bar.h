@@ -38,6 +38,7 @@ private:
     class ResizeHandle;
     void toggleMaximized();
     void updateFrame(bool stateChanged);
+    void updateMetrics();
     QRect captionArea() const;
     void updateCenter();
     QPointer<QWidget> center_;

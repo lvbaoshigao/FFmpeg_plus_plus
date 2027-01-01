@@ -830,8 +830,8 @@ QFrame#project_media_drop[dragActive="true"], QListWidget#project_media_list[dra
 }
 QLabel#project_media_empty, QLabel#task_queue_empty { font-size: 14pt; font-weight: 600; }
 QLabel#project_media_status, QLabel#task_queue_selection_summary, QLabel#editor_hint { font-size: 10pt; }
-QStatusBar, QStatusBar QLabel { color: @muted; font-size: 9pt; }
-QLabel#zoom_status { padding: 0 3px; }
+QStatusBar, QStatusBar QLabel, QStatusBar QToolButton { color: @muted; font-size: 9pt; }
+QLabel#zoom_status { padding: 3px; }
 QHeaderView::section { background: @raised; color: @muted; font-weight: 600; border: 0; border-bottom: 1px solid @rim; padding: 6px 9px; }
 QTableView { gridline-color: @rim; }
 QListWidget#project_media_list::item { padding: 0; background: transparent; }
@@ -890,6 +890,7 @@ QToolBar::separator { width: 1px; background: @rim; margin: 6px; }
 QPushButton, QToolButton { background: @raised; color: @text; border: 1px solid transparent; border-radius: 16px; min-height: 22px; padding: 5px 14px; }
 QToolButton { padding: 5px; border-radius: 14px; }
 QToolBar QToolButton { background: transparent; border-color: transparent; border-radius: 14px; }
+QToolBar#main_toolbar QToolButton { min-width: 22px; max-width: 22px; min-height: 22px; max-height: 22px; border-radius: 17px; }
 QToolBar QToolButton:hover { background: @buttonHover; }
 QToolBar QToolButton:checked { background: @selected; border-color: transparent; }
 QToolBar QToolButton:focus { border-color: @focus; }
@@ -902,7 +903,8 @@ QPushButton:checked, QToolButton:checked { background: @selected; color: @focus;
 QPushButton:checked:hover, QToolButton:checked:hover { background: @installHover; color: @text; }
 QPushButton:pressed, QToolButton:pressed { background: @press; color: @text; border-color: transparent; }
 QPushButton:focus, QToolButton:focus { border-color: @focus; }
-QPushButton[mediaTool="true"] { padding: 4px; }
+QPushButton[mediaTool="true"] { padding: 4px; border-radius: 18px; }
+QPushButton#library_favorite { min-height: 0; padding: 0; border-radius: 17px; }
 QPushButton#project_media_import, QPushButton#project_media_import:hover, QPushButton#project_media_import:pressed, QPushButton#project_media_import:focus { background: transparent; border: none; padding: 0; }
 QDialogButtonBox QPushButton { background: transparent; color: @focus; }
 QDialogButtonBox QPushButton:hover { background: @menuHover; }
@@ -998,8 +1000,10 @@ QDockWidget { color: @text; background: @surface; }
 QDockWidget::title { background: @surface; padding: 10px 12px; border-bottom: 1px solid @rim; }
 QMainWindow::separator { background: @rim; width: 4px; height: 4px; }
 QMainWindow::separator:hover { background: @accent; }
-QStatusBar { background: @surface; color: @muted; border-top: 1px solid @rim; padding: 0 14px; }
+QStatusBar { background: @surface; color: @muted; border-top: 1px solid @rim; padding: 0; }
 QStatusBar::item { border: 0; }
+QStatusBar QLabel { padding: 3px; }
+QStatusBar QToolButton { min-height: 0; padding: 3px; border-radius: 10px; }
 QToolTip { background: @text; color: @surface; border: none; border-radius: 8px; padding: 7px 12px; }
 )QSS");
     const auto rim = mix(surface, text, .105);

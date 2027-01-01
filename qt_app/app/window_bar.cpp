@@ -201,6 +201,7 @@ WindowBar::WindowBar(QWidget* owner, Mode mode) : QMenuBar(owner) {
     const int captionHeight = compact ? dialogHeight : workspaceHeight;
     setProperty("compactCaption", compact);
     auto* controls = new QWidget(this);
+    controls->setObjectName(QStringLiteral("window_controls"));
     controls->setFixedHeight(captionHeight);
     auto* row = new QHBoxLayout(controls);
     row->setContentsMargins(0, 0, 0, 0);
@@ -259,6 +260,7 @@ WindowBar::WindowBar(QWidget* owner, Mode mode) : QMenuBar(owner) {
         handles_.append(handle);
     }
     qApp->installEventFilter(this);
+    updateMetrics();
 }
 
 void WindowBar::toggleMaximized() {
@@ -373,10 +375,51 @@ void WindowBar::setCenterVisible(bool visible) {
     update();
 }
 
+void WindowBar::updateMetrics() {
+    const bool compact = property("compactCaption").toBool();
+    int textHeight = fontMetrics().height();
+    // CJK fallback glyphs can be taller than the font's Latin line metrics.
+    // QMenuBar sizes each item from its text, so reserve that same height.
+    for (const auto* action : actions()) {
+        if (!action->isVisible() || action->isSeparator()) continue;
+        const QFontMetrics metrics(action->font().resolve(font()));
+        textHeight = qMax(textHeight, metrics.size(Qt::TextShowMnemonic, action->text()).height());
+    }
+    const int barHeight = compact ? dialogHeight : qMax(workspaceHeight, textHeight + 10);
+    setFixedHeight(barHeight);
+    // Menus, route tabs and the painted document title share one text centre.
+    // A QMenuBar normally places short menu items at the top of a taller bar.
+    // Fusion reserves four pixels around a menu label before stylesheet
+    // padding, plus our two-pixel top/bottom margins.
+    const int top = qMax(0, (barHeight - textHeight - 8) / 2);
+    const int bottom = qMax(0, barHeight - textHeight - 8 - top);
+    const int radius = qMax(0, (barHeight - 4) / 2);
+    const auto sheet = QStringLiteral(
+        "QMenuBar#window_bar::item { padding: %1px 8px %2px; margin: 2px 0; }"
+        "QMenuBar#window_bar QToolButton#shell_back, "
+        "QMenuBar#window_bar QToolButton#window_settings { border-radius: %3px; }")
+        .arg(top).arg(bottom).arg(radius);
+    if (styleSheet() != sheet) setStyleSheet(sheet);
+    for (auto corner : {Qt::TopLeftCorner, Qt::TopRightCorner}) {
+        auto* group = cornerWidget(corner);
+        if (!group) continue;
+        group->setFixedHeight(barHeight);
+        for (auto* button : group->findChildren<QToolButton*>()) {
+            button->setFixedHeight(barHeight);
+            if (button->objectName() == QLatin1String("shell_back") ||
+                button->objectName() == QLatin1String("window_settings"))
+                button->setFixedWidth(barHeight);
+        }
+    }
+}
+
 bool WindowBar::event(QEvent* event) {
     const bool handled = QMenuBar::event(event);
-    if ((event->type() == QEvent::FontChange || event->type() == QEvent::ApplicationFontChange) &&
-        !property("compactCaption").toBool()) setFixedHeight(qMax(workspaceHeight, fontMetrics().height() + 10));
+    if (event->type() == QEvent::FontChange || event->type() == QEvent::ApplicationFontChange ||
+        event->type() == QEvent::ActionAdded || event->type() == QEvent::ActionChanged ||
+        event->type() == QEvent::ActionRemoved ||
+        event->type() == QEvent::Show || event->type() == QEvent::StyleChange)
+        updateMetrics();
     if (center_ && (event->type() == QEvent::Resize || event->type() == QEvent::LayoutRequest ||
                     event->type() == QEvent::Show || event->type() == QEvent::ActionChanged ||
                     event->type() == QEvent::FontChange || event->type() == QEvent::StyleChange))

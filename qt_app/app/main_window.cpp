@@ -384,7 +384,7 @@ MainWindow::MainWindow(QWidget* parent, QNetworkAccessManager* marketplaceNetwor
     logs->setObjectName(QStringLiteral("status_logs"));
     logs->setProperty("retainIcon", true);
     logs->setIcon(theme::icon(theme::Icon::Logs));
-    logs->setIconSize(QSize(16, 16));
+    logs->setIconSize(QSize(14, 14));
     logs->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
     logs->setAutoRaise(true);
     logs->setCheckable(true);
@@ -392,6 +392,9 @@ MainWindow::MainWindow(QWidget* parent, QNetworkAccessManager* marketplaceNetwor
     setLocalizedText(logs, QStringLiteral("日志"));
     setLocalizedText(logs, QStringLiteral("日志"), {}, "accessibleName");
     setLocalizedText(logs, QStringLiteral("日志"), {}, "toolTip");
+    logs->ensurePolished();
+    logs->setFixedHeight(qMax(logs->fontMetrics().height(), logs->iconSize().height()) + 8);
+    statusBar()->setFixedHeight(logs->height() + 6);
     statusBar()->addPermanentWidget(logs);
     connect(logs, &QToolButton::clicked, this, &MainWindow::toggleLogPanel);
     statusBar()->setProperty(general_settings::translationDataProperty, true);
