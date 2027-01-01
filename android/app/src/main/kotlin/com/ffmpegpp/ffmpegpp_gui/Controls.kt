@@ -52,6 +52,7 @@ import com.kyant.backdrop.backdrops.layerBackdrop
 
 @Composable
 fun PageHeader(title: String, subtitle: String? = null, onBack: (() -> Unit)? = null,
+               showFullSubtitle: Boolean = false,
                actions: (@Composable RowScope.() -> Unit)? = null) {
     val glass = LocalStyle.current == Appearance.Glass
     val app = LocalMobile.current
@@ -69,7 +70,8 @@ fun PageHeader(title: String, subtitle: String? = null, onBack: (() -> Unit)? = 
         BoxWithConstraints(Modifier.weight(1f).padding(start = if (onBack != null) 3.dp else 0.dp, end = 2.dp)) {
             val titleStyle = MaterialTheme.typography.titleLarge.copy(fontSize = 16.sp, lineHeight = 20.sp)
             val subtitleStyle = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp, lineHeight = 16.sp)
-            val fitted = if (glass) titlePillTypography(title, subtitle, titleStyle, subtitleStyle, maxWidth) else null
+            val fitted = if (glass) titlePillTypography(title, subtitle, titleStyle, subtitleStyle, maxWidth,
+                showFullSubtitle = showFullSubtitle) else null
             @Composable fun Labels(modifier: Modifier) {
                 Column(modifier, verticalArrangement = Arrangement.Center) {
                     val textModifier = if (glass) Modifier.fillMaxWidth() else Modifier
@@ -149,7 +151,7 @@ fun Panel(
     Surface(modifier.fillMaxWidth().then(layer), shape = shape, color = fill, contentColor = colors.onSurface,
         border = edge, tonalElevation = if (style == Appearance.Material) 2.dp else 0.dp) {
         // A child control must not paint the wallpaper back over its parent panel.
-        CompositionLocalProvider(LocalGlassBackdrop provides null) {
+        CompositionLocalProvider(LocalGlassBackdrop provides null, LocalInsidePanel provides true) {
             Column(Modifier.padding(contentPadding), verticalArrangement = Arrangement.spacedBy(8.dp), content = content)
         }
     }

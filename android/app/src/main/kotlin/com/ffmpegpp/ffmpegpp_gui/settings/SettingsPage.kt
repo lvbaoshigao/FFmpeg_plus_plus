@@ -120,7 +120,7 @@ fun SettingsPage(app: MobileApp) {
                                 Column {
                                     settingDestinations.filter { it.group == group }.forEachIndexed { index, entry ->
                                         if (index != 0) HorizontalDivider(
-                                            modifier = Modifier.padding(start = 30.dp),
+                                            modifier = Modifier.padding(start = if (glass) 34.dp else 28.dp),
                                             color = colors.outlineVariant.copy(alpha = if (glass) .65f else .48f),
                                         )
                                         DestinationRow(app, entry, query, null) { open(entry.id) }
@@ -257,7 +257,7 @@ private fun DestinationRow(app: MobileApp, entry: SettingDestination, query: Set
     val titleStyle = MaterialTheme.typography.bodyLarge.copy(fontSize = 15.sp, lineHeight = 20.sp)
     val summaryStyle = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp, lineHeight = 16.sp)
     Row(Modifier.fillMaxWidth().heightIn(min = 44.dp).settingAction(open).padding(vertical = 4.dp),
-        horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+        horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
         if (glass) {
             Box(Modifier.size(24.dp).background(colors.primary.copy(alpha = .10f), MaterialTheme.shapes.small),
                 contentAlignment = Alignment.Center) {

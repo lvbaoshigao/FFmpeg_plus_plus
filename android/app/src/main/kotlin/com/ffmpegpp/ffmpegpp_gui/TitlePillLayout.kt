@@ -25,11 +25,11 @@ internal data class TitlePillTypography(
 @Composable
 internal fun titlePillTypography(
     title: String, subtitle: String?, titleStyle: TextStyle, subtitleStyle: TextStyle,
-    maxWidth: Dp, minimumTitleSize: Dp = 12.dp,
+    maxWidth: Dp, minimumTitleSize: Dp = 12.dp, showFullSubtitle: Boolean = false,
 ): TitlePillTypography {
     val measurer = rememberTextMeasurer()
     val density = LocalDensity.current
-    return remember(title, subtitle, titleStyle, subtitleStyle, maxWidth, minimumTitleSize, measurer, density) {
+    return remember(title, subtitle, titleStyle, subtitleStyle, maxWidth, minimumTitleSize, showFullSubtitle, measurer, density) {
         with(density) {
             val height = (HeaderActionSize - HeaderPillVerticalInset * 2).toPx()
             fun TextStyle.scaled(scale: Float) = copy(fontSize = fontSize * scale, lineHeight = lineHeight * scale)
@@ -49,7 +49,9 @@ internal fun titlePillTypography(
                 if (fittedHeight > height) heightScale *= height / fittedHeight
             }
             val naturalTitleWidth = measure(title, titleStyle.scaled(heightScale)).size.width
-            val frameWidth = (naturalTitleWidth.toDp() + HeaderPillHorizontalInset * 2)
+            val naturalSubtitleWidth = if (hasSubtitle) measure(subtitle.orEmpty(), subtitleStyle.scaled(heightScale)).size.width else 0
+            val naturalWidth = if (showFullSubtitle) maxOf(naturalTitleWidth, naturalSubtitleWidth) else naturalTitleWidth
+            val frameWidth = (naturalWidth.toDp() + HeaderPillHorizontalInset * 2)
                 .coerceAtLeast(HeaderTitleMinWidth).coerceAtMost(minOf(maxWidth, HeaderTitleMaxWidth).coerceAtLeast(0.dp))
             val width = (frameWidth - HeaderPillHorizontalInset * 2).toPx().coerceAtLeast(1f)
             val minimumScale = minOf(heightScale, minimumTitleSize.toPx() / titleStyle.fontSize.toPx())
@@ -60,10 +62,15 @@ internal fun titlePillTypography(
                 if (fittedWidth > width && titleScale > minimumScale)
                     titleScale = maxOf(minimumScale, titleScale * width / fittedWidth)
             }
-            // Secondary information may ellipsize; it must neither widen the
-            // title capsule nor reduce the primary heading to unreadable text.
+            // Count summaries can request their full width without forcing the
+            // primary heading to share a smaller font scale.
+            var subtitleScale = heightScale
+            if (showFullSubtitle && hasSubtitle) repeat(3) {
+                val fittedWidth = measure(subtitle.orEmpty(), subtitleStyle.scaled(subtitleScale)).size.width
+                if (fittedWidth > width) subtitleScale *= width / fittedWidth
+            }
             val fittedTitle = titleStyle.scaled(titleScale)
-            val fittedSubtitle = subtitleStyle.scaled(heightScale)
+            val fittedSubtitle = subtitleStyle.scaled(subtitleScale)
             TitlePillTypography(frameWidth, fittedTitle, fittedSubtitle,
                 lineHeight(title, fittedTitle).toDp(),
                 if (hasSubtitle) lineHeight(subtitle.orEmpty(), fittedSubtitle).toDp() else 0.dp)

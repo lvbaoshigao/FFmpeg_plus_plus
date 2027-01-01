@@ -27,6 +27,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlin.math.roundToInt
 
+internal val LocalInsidePanel = staticCompositionLocalOf { false }
+
 /** Keep one keyboard and touch target for the whole row. The popup belongs to the
  * value box, so the label and any multi-line hint never shift its horizontal anchor. */
 @Composable
@@ -46,9 +48,10 @@ internal fun <T> ChoiceDropdown(
             }
             AppMenuItem(text = {
                 Column {
-                    Text(label(item))
+                    Text(label(item), softWrap = true, maxLines = Int.MAX_VALUE, overflow = TextOverflow.Clip)
                     detail?.invoke(item)?.takeIf { it.isNotBlank() }?.let {
-                        Text(it, style = MaterialTheme.typography.bodySmall)
+                        Text(it, style = MaterialTheme.typography.bodySmall,
+                            softWrap = true, maxLines = Int.MAX_VALUE, overflow = TextOverflow.Clip)
                     }
                 }
             }, selected = checked,
@@ -71,6 +74,7 @@ internal fun SelectionField(
     var focused by remember { mutableStateOf(false) }
     val interaction = remember { MutableInteractionSource() }
     val glass = LocalStyle.current == Appearance.Glass
+    val insidePanel = LocalInsidePanel.current
     val colors = MaterialTheme.colorScheme
     val highlight = open || focused
     val foreground = if (available) colors.onSurface else colors.onSurface.copy(alpha = .38f)
@@ -84,7 +88,8 @@ internal fun SelectionField(
             horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f).padding(vertical = 4.dp)) {
                 Text(title, style = MaterialTheme.typography.bodyLarge.copy(fontSize = 15.sp, lineHeight = 20.sp),
-                    color = foreground, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
+                    color = if (highlight && available) colors.primary else foreground,
+                    softWrap = true, maxLines = Int.MAX_VALUE, overflow = TextOverflow.Clip)
                 if (!hint.isNullOrBlank()) Text(hint, style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp, lineHeight = 16.sp),
                     color = colors.onSurfaceVariant)
             }
@@ -98,15 +103,22 @@ internal fun SelectionField(
             }.widthIn(min = 80.dp, max = 180.dp).width(IntrinsicSize.Max).onSizeChanged { width = it.width }) {
                 val panel = if (glass) MaterialTheme.shapes.medium else RoundedCornerShape(16.dp)
                 val field = MaterialTheme.shapes.medium
-                val surface = if (glass) Modifier.glassChoiceFace(field, highlight, available) else Modifier
-                    .background(if (available) colors.surfaceContainerHighest else colors.onSurface.copy(alpha = .06f), field)
-                    .border(if (highlight) 2.dp else 1.dp,
-                        if (highlight) colors.primary else colors.outlineVariant.copy(alpha = .60f), field)
+                val surface = when {
+                    // The parent card already supplies the surface and outline.
+                    // Keep this value flat; the row, arrow and colour own its feedback.
+                    insidePanel -> Modifier
+                    glass -> Modifier.glassChoiceFace(field, highlight, available)
+                    else -> Modifier
+                        .background(if (available) colors.surfaceContainerHighest else colors.onSurface.copy(alpha = .06f), field)
+                        .border(if (highlight) 2.dp else 1.dp,
+                            if (highlight) colors.primary else colors.outlineVariant.copy(alpha = .60f), field)
+                }
                 Row(Modifier.fillMaxWidth().heightIn(min = 36.dp).testTag("selection-field-value").then(surface)
                     .padding(horizontal = 10.dp, vertical = 6.dp),
                     verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                     Text(display, Modifier.weight(1f).testTag("selection-field-text"), style = MaterialTheme.typography.bodyLarge.copy(fontSize = 14.sp, lineHeight = 20.sp),
-                        color = foreground, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
+                        color = if (highlight && available) colors.primary else foreground,
+                        softWrap = true, maxLines = Int.MAX_VALUE, overflow = TextOverflow.Clip)
                     CompositionLocalProvider(LocalContentColor provides when {
                         !available -> foreground
                         highlight -> colors.primary

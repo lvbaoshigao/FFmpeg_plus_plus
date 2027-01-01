@@ -343,6 +343,7 @@ internal fun MarketPage(app: MobileApp, loadCatalog: suspend (PluginSource) -> P
             label = app.t("搜索插件、作者或标签", "Search plugins, authors or tags"), query = query, update = { query = it },
             searching = searching, open = { searching = true }, close = ::closeSearch, focus = searchFocus,
             searchAction = app.t("搜索插件", "Search plugins"),
+            showFullSubtitle = true,
         ) { _ ->
             LiquidIconButton({ manage = true }, Modifier.size(40.dp), enabled = !blocked) {
                 Icon(Icons.Rounded.Tune, app.t("管理插件源", "Manage sources"), Modifier.size(18.dp))
@@ -385,7 +386,7 @@ internal fun MarketPage(app: MobileApp, loadCatalog: suspend (PluginSource) -> P
                             }
                             GlassDropdownMenu(sourceMenu, { sourceMenu = false }) {
                                 options.forEach { option ->
-                                    AppMenuItem({ Text(option.second, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis) },
+                                    AppMenuItem({ Text(option.second) },
                                         { selected = option.first; sourceMenu = false }, selected = selected == option.first)
                                 }
                             }

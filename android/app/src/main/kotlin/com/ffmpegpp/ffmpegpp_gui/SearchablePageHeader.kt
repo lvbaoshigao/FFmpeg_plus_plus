@@ -49,6 +49,7 @@ internal fun SearchablePageHeader(
     open: () -> Unit, close: () -> Unit, focus: FocusRequester,
     autofocus: Boolean = true, showSearch: Boolean = true, searchAction: String = label,
     fieldWidth: Dp = 760.dp, fieldInset: Dp = 12.dp, compactActions: Boolean = false,
+    showFullSubtitle: Boolean = false,
     actions: @Composable RowScope.(compact: Boolean) -> Unit,
 ) {
     val app = LocalMobile.current
@@ -71,7 +72,7 @@ internal fun SearchablePageHeader(
     }
     var anchor by remember { mutableFloatStateOf(0f) }
     @Composable fun Header(searchAlpha: () -> Float = { 1f }) {
-        PageHeader(title, subtitle, onBack) {
+        PageHeader(title, subtitle, onBack, showFullSubtitle = showFullSubtitle) {
             if (showSearch) {
                 if (!glass && searching) LiquidIconButton(close) { Icon(Icons.Rounded.Close, closeLabel) }
                 else LiquidIconButton(open, Modifier.onGloballyPositioned { anchor = it.boundsInRoot().center.x }) {

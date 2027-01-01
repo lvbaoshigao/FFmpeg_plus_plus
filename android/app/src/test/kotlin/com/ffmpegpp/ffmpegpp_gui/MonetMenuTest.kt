@@ -21,6 +21,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.dp
 import androidx.core.graphics.ColorUtils
 import org.json.JSONObject
@@ -147,6 +148,60 @@ class MonetMenuTest {
                 (placement.x + popup.width).toFloat(), 1f)
             assertTrue("Menu should cover the field width", placement.x <= short.left &&
                 placement.x + popup.width >= short.right)
+        }
+    }
+
+    @Test fun longChoicesWrapCompletelyInsideCardsAndMenus() {
+        val app = launch(22)
+        val title = "视频编码方式与硬件加速策略"
+        val choices = listOf("AV1 硬件加速编码（MediaCodec，保留完整显示名称）",
+            "软件编码（最高画面质量与兼容性）")
+        val selected = androidx.compose.runtime.mutableStateOf(choices.first())
+        lateinit var root: View
+        compose.setContent {
+            root = LocalView.current
+            MobileTheme(app) {
+                Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).padding(12.dp)) {
+                    Panel {
+                        ChoiceDropdown(title, choices, selected.value, { it },
+                            detail = { "完整编码器名称与说明都可换行显示，选择后保存原始值。" }) { selected.value = it }
+                    }
+                }
+            }
+        }
+        fun assertComplete(node: SemanticsNodeInteraction) {
+            val layouts = mutableListOf<TextLayoutResult>()
+            node.performSemanticsAction(SemanticsActions.GetTextLayoutResult) { assertTrue(it(layouts)) }
+            val text = layouts.single()
+            val bounds = node.fetchSemanticsNode().boundsInRoot
+            assertEquals("The complete choice must remain visible", text.layoutInput.text.length,
+                text.getLineEnd(text.lineCount - 1, visibleEnd = true))
+            for (line in 0 until text.lineCount) {
+                assertTrue("Choices must wrap instead of ellipsizing", !text.isLineEllipsized(line))
+                assertTrue("Every line must remain within the text width",
+                    text.getLineLeft(line) >= -.5f && text.getLineRight(line) <= text.size.width + .5f)
+            }
+            assertTrue("The choice must retain every line vertically",
+                text.multiParagraph.height <= bounds.height + .5f)
+        }
+        for (theme in listOf("material", "liquidGlass")) {
+            compose.runOnIdle {
+                app.putSettings(navigationPresetValues(theme))
+                selected.value = choices.first()
+            }
+            assertComplete(compose.onNodeWithText(title, useUnmergedTree = true))
+            assertComplete(compose.onNodeWithTag("selection-field-text", useUnmergedTree = true))
+            val closed = compose.runOnIdle {
+                Bitmap.createBitmap(root.width, root.height, Bitmap.Config.ARGB_8888).also { root.draw(Canvas(it)) }
+            }
+            save(closed, "kotlin-$theme-flat-long-choice")
+            compose.onNodeWithText(title).performClick()
+            val option = compose.onNode(hasText(choices.first()) and isSelected()).assertIsDisplayed()
+            assertComplete(compose.onNode(hasText(choices.first()) and hasAnyAncestor(isSelected()), useUnmergedTree = true))
+            captureMenu(root, option, "kotlin-$theme-complete-choice-menu")
+            compose.onNodeWithText(choices.last()).assertIsNotSelected().performClick()
+            compose.runOnIdle { assertEquals(choices.last(), selected.value) }
+            assertComplete(compose.onNodeWithTag("selection-field-text", useUnmergedTree = true))
         }
     }
 
@@ -460,7 +515,7 @@ class MonetMenuTest {
     }
 
     private fun save(image: Bitmap, name: String) {
-        val file = File("build/reports/ui/$name.png")
+        val file = File(System.getenv("FFMPEGPP_UI_CAPTURE_DIR") ?: "build/reports/ui", "$name.png")
         checkNotNull(file.parentFile).mkdirs()
         file.outputStream().use { check(image.compress(Bitmap.CompressFormat.PNG, 100, it)) }
         image.recycle()

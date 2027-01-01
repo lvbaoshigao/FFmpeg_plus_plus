@@ -116,6 +116,32 @@ class PluginCardsTest {
 
     private fun assertCompactMarketControls() {
         val heading = textLayout(compose.onNodeWithText("插件市场").assertIsDisplayed())
+        val statistics = "插件源 1 · 插件 3"
+        val statisticsNode = compose.onNodeWithText(statistics, useUnmergedTree = true).assertIsDisplayed()
+        val statisticsBounds = statisticsNode.fetchSemanticsNode().boundsInRoot
+        val statisticsLayout = textLayout(statisticsNode)
+        val statisticsGeometry = "size=" + statisticsLayout.size + ", bounds=" + statisticsBounds +
+            ", paragraphHeight=" + statisticsLayout.multiParagraph.height
+        assertEquals("The source and plugin counts must stay on one line", 1, statisticsLayout.lineCount)
+        assertFalse("The source and plugin counts must show without ellipsis: $statisticsGeometry",
+            statisticsLayout.isLineEllipsized(0))
+        assertEquals("The source and plugin counts must retain every character", statistics.length,
+            statisticsLayout.getLineEnd(0, visibleEnd = true))
+        assertTrue("The source and plugin counts must fit their measured width: $statisticsGeometry",
+            statisticsLayout.getLineLeft(0) >= -.5f &&
+                statisticsLayout.getLineRight(0) <= statisticsLayout.size.width + .5f)
+        assertTrue("The source and plugin counts must fit their measured height: $statisticsGeometry",
+            statisticsLayout.multiParagraph.height <= statisticsLayout.size.height + .5f &&
+                statisticsLayout.getLineTop(0) >= -.5f &&
+                statisticsLayout.getLineBottom(0) <= statisticsLayout.size.height + .5f)
+        assertEquals("The source and plugin counts must not be clipped by an ancestor: $statisticsGeometry",
+            statisticsLayout.size.height.toFloat(), statisticsBounds.height, .5f)
+        for (index in statistics.indices) {
+            val glyph = statisticsLayout.getBoundingBox(index)
+            assertTrue("Every statistics character must remain inside its label: $statisticsGeometry, glyph=$glyph",
+                glyph.left >= -.5f && glyph.right <= statisticsBounds.width + .5f &&
+                    glyph.top >= -.5f && glyph.bottom <= statisticsBounds.height + .5f)
+        }
         if (compose.onAllNodesWithTag("page-title-pill").fetchSemanticsNodes().isNotEmpty()) {
             val pill = compose.onNodeWithTag("page-title-pill").assertHeightIsEqualTo(40.dp)
                 .fetchSemanticsNode().boundsInRoot
@@ -126,6 +152,13 @@ class PluginCardsTest {
             val inset = with(compose.density) { 12.dp.toPx() }
             assertEquals("The market heading must keep the shared left inset", inset, title.left - pill.left, 1f)
             assertEquals("The market heading must keep the shared right inset", inset, pill.right - title.right, 1f)
+            assertTrue("The statistics must clear both horizontal pill rims",
+                statisticsBounds.left - pill.left >= inset - 1f &&
+                    pill.right - statisticsBounds.right >= inset - 1f)
+            val statisticsVerticalInset = with(compose.density) { 4.dp.toPx() }
+            assertTrue("The statistics must clear both vertical pill rims",
+                statisticsBounds.top - pill.top >= statisticsVerticalInset - 1f &&
+                    pill.bottom - statisticsBounds.bottom >= statisticsVerticalInset - 1f)
         }
         assertEquals("The market heading stays on one line", 1, heading.lineCount)
         assertFalse("Actions must leave room for the complete market heading", heading.isLineEllipsized(0))
@@ -154,6 +187,7 @@ class PluginCardsTest {
         market(app, "1.4.0")
         capture("monet-light")
         compose.runOnIdle { app.put("colorMode", "dark") }
+        assertCompactMarketControls()
         capture("monet-dark")
         compose.runOnIdle { app.putSettings(navigationPresetValues("liquidGlass")) }
         assertCompactMarketControls()
@@ -182,6 +216,35 @@ class PluginCardsTest {
         compose.runOnUiThread { app.put("fontSize", 21) }
         market(app, longVersion, longSource)
         compose.onNodeWithTag("market-source-filter").performClick()
+        val sourceOption = compose.onNodeWithText(longSource, useUnmergedTree = true).assertIsDisplayed()
+        val sourceOptionBounds = sourceOption.fetchSemanticsNode().boundsInRoot
+        val optionLayout = textLayout(sourceOption)
+        val optionGeometry = "size=" + optionLayout.size + ", bounds=" + sourceOptionBounds +
+            ", paragraphHeight=" + optionLayout.multiParagraph.height
+        assertEquals("The source menu must retain the complete source name", longSource.length,
+            optionLayout.getLineEnd(optionLayout.lineCount - 1, visibleEnd = true))
+        repeat(optionLayout.lineCount) { line ->
+            assertFalse("The source menu must not ellipsize line $line: $optionGeometry",
+                optionLayout.isLineEllipsized(line))
+            assertTrue("The source menu must contain line $line: $optionGeometry",
+                optionLayout.getLineLeft(line) >= -.5f &&
+                    optionLayout.getLineRight(line) <= optionLayout.size.width + .5f &&
+                    optionLayout.getLineTop(line) >= -.5f &&
+                    optionLayout.getLineBottom(line) <= optionLayout.size.height + .5f)
+        }
+        assertTrue("The full source name must fit vertically: $optionGeometry",
+            optionLayout.multiParagraph.height <= optionLayout.size.height + .5f)
+        assertEquals("The source menu must not clip the label width: $optionGeometry",
+            optionLayout.size.width.toFloat(), sourceOptionBounds.width, .5f)
+        assertEquals("The source menu must not clip the label height: $optionGeometry",
+            optionLayout.size.height.toFloat(), sourceOptionBounds.height, .5f)
+        for (index in longSource.indices) {
+            val glyph = optionLayout.getBoundingBox(index)
+            assertTrue("The source menu must contain character $index: $optionGeometry, glyph=$glyph",
+                glyph.left >= -.5f && glyph.right <= sourceOptionBounds.width + .5f &&
+                    glyph.top >= -.5f && glyph.bottom <= sourceOptionBounds.height + .5f)
+        }
+        capture("complete-source-menu", (sourceOption.fetchSemanticsNode().root as ViewRootForTest).view)
         compose.onNodeWithText(longSource).performClick()
         compose.onNodeWithTag("market-source-filter").assert(
             SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, longSource))
