@@ -14,8 +14,10 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.cancel
 import org.json.JSONArray
@@ -88,9 +90,24 @@ class SettingsReferenceLayoutTest {
         return action
     }
 
+    private fun singleLine(label: String) {
+        val layouts = mutableListOf<TextLayoutResult>()
+        compose.onNodeWithText(label, useUnmergedTree = true)
+            .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
+        val text = layouts.single()
+        assertEquals("$label must stay on one line", 1, text.lineCount)
+        assertTrue("$label must not be clipped vertically", text.multiParagraph.height <= text.size.height + .5f)
+    }
+
+    private fun SemanticsNodeInteraction.scrollBy(pixels: Float) {
+        performSemanticsAction(SemanticsActions.ScrollBy) { assertTrue(it(0f, pixels)) }
+        compose.waitForIdle()
+    }
+
     @Test fun settingsStaySingleColumnAndSearchExpandsFromRoundAction() {
         settings()
         compose.onNode(hasSetTextAction()).assertDoesNotExist()
+        singleLine("设置")
         val rows = listOf("语言", "主题与卡片", "图标包与语言包", "背景", "字体").map { label ->
             compose.onNodeWithText(label).assertIsDisplayed().fetchSemanticsNode().boundsInRoot
         }
@@ -140,6 +157,7 @@ class SettingsReferenceLayoutTest {
         }
         compose.onNodeWithContentDescription("管理插件源").performClick()
         compose.onNode(hasSetTextAction()).assertDoesNotExist()
+        singleLine("管理插件源")
         custom.forEach { compose.onNodeWithText(it.url).assertIsDisplayed() }
         roundAction("搜索插件源")
         val add = compose.onNodeWithContentDescription("新增软件源").assertIsDisplayed()
@@ -160,24 +178,63 @@ class SettingsReferenceLayoutTest {
     }
 
     @Test @Config(qualifiers = "w390dp-h700dp-xhdpi")
-    fun aboutBrandStaysFixedWhileActionCardsScroll() {
+    fun aboutBrandScalesAwayAsCardsRiseWithoutAClippedViewport() {
         settings(theme = "material", fontSize = 21)
+        compose.runOnIdle { app.put("disableAnimations", false) }
         compose.onNode(hasScrollToIndexAction()).performScrollToIndex(SettingsGroup.About.ordinal)
         compose.onNodeWithText("关于 FFmpeg++").performClick()
         val brand = compose.onNodeWithTag("about-brand", useUnmergedTree = true)
-        val minimumBrandHeight = with(compose.density) { 120.dp.toPx() }
+        val minimumBrandHeight = with(compose.density) { 110.dp.toPx() }
         compose.waitUntil(5_000) { brand.fetchSemanticsNode().boundsInRoot.height >= minimumBrandHeight }
         compose.onNodeWithText("FFmpeg++").assertIsDisplayed()
+        singleLine("关于 FFmpeg++")
+        singleLine("FFmpeg++")
         val fixed = brand.assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        assertTrue("The fixed brand must leave space for action cards",
+            fixed.height <= with(compose.density) { 160.dp.toPx() })
         val firstAction = compose.onNodeWithText("检查更新").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
         capture("kotlin-about")
-        compose.onNode(hasScrollToIndexAction()).performTouchInput {
-            swipe(Offset(center.x, height * .7f), Offset(center.x, height * .2f))
-        }
-        compose.onNodeWithText("广告").assertIsDisplayed()
-        assertEquals("The brand must remain fixed while its action cards scroll", fixed, brand.fetchSemanticsNode().boundsInRoot)
+        val cards = compose.onNodeWithTag("about-cards")
+        assertTrue("Cards must scroll under the whole brand area", cards.fetchSemanticsNode().boundsInRoot.top <= fixed.top)
+        cards.scrollBy(fixed.height * .25f)
+        val shrinking = brand.fetchSemanticsNode().boundsInRoot
+        assertTrue("The fixed brand scales down while the first card rises", shrinking.width < fixed.width * .95f)
         val moved = compose.onNodeWithText("检查更新").fetchSemanticsNode().boundsInRoot
-        assertTrue("The action cards must actually scroll", moved.top < firstAction.top - with(compose.density) { 12.dp.toPx() })
+        assertEquals("Cards rise by the gesture distance without waiting for a header snap",
+            firstAction.top - fixed.height * .25f, moved.top, 2f)
+        capture("kotlin-about-collapsing")
+        cards.scrollBy(fixed.height)
+        compose.onNodeWithText("FFmpeg++").assertDoesNotExist()
+        assertTrue("Cards continue into the former brand space",
+            compose.onNodeWithText("检查更新").fetchSemanticsNode().boundsInRoot.top < fixed.bottom)
+        compose.onNodeWithText("广告").performScrollTo().assertIsDisplayed()
         capture("kotlin-about-scrolled")
+        compose.onNodeWithContentDescription("返回").performClick()
+        compose.runOnIdle { assertEquals("settings", app.route) }
+        compose.onNodeWithText("关于 FFmpeg++").assertIsDisplayed()
+        compose.onNodeWithContentDescription("设置").assertIsSelected()
+    }
+
+    @Test fun glassAboutRestoresBrandAfterReverseScrollAndReturningFromCredits() {
+        settings()
+        compose.onNode(hasScrollToIndexAction()).performScrollToIndex(SettingsGroup.About.ordinal)
+        compose.onNodeWithText("关于 FFmpeg++").performClick()
+        compose.onNodeWithContentDescription("设置").assertIsSelected()
+        singleLine("关于 FFmpeg++")
+        val brandHeight = compose.onNodeWithTag("about-brand", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot.height
+        val cards = compose.onNodeWithTag("about-cards")
+        cards.scrollBy(brandHeight + 20f)
+        compose.onNodeWithText("FFmpeg++").assertDoesNotExist()
+        capture("kotlin-about-glass-scrolled")
+        cards.performScrollToIndex(0)
+        compose.onNodeWithText("FFmpeg++").assertIsDisplayed()
+        compose.onNodeWithText("鸣谢与开源许可").performScrollTo().performClick()
+        compose.runOnIdle { assertEquals("credits", app.route) }
+        compose.onNodeWithContentDescription("返回").performClick()
+        compose.runOnIdle { assertEquals("settings", app.route) }
+        compose.onNodeWithTag("about-cards").performScrollToIndex(0)
+        compose.onNodeWithTag("about-brand", useUnmergedTree = true).assertIsDisplayed()
+        compose.onNodeWithText("FFmpeg++").assertIsDisplayed()
+        capture("kotlin-about-glass-immersive")
     }
 }

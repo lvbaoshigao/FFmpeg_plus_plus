@@ -37,7 +37,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.platform.LocalDensity
@@ -337,17 +336,6 @@ internal fun Workspace(app: MobileApp, hardwareAccelerated: Boolean = LocalView.
                     rail && style == Appearance.Glass -> Modifier.width(size).wrapContentHeight()
                     rail -> Modifier.width(size).fillMaxHeight()
                     else -> Modifier.widthIn(max = (destinations.size * 74 + 40).dp).fillMaxWidth().height(size)
-                }
-                // Without hardware blur, moving text can be read through the dock. Fade the
-                // last few rows towards the window edge without intercepting gestures.
-                if (floating && style == Appearance.Glass && dockSource == null) {
-                    val tint = colors.background
-                    Spacer(Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(size + gestureArea + 16.dp)
-                        .offset { IntOffset(0, ((size + gestureArea + 16.dp) * (1f - dockVisible.value)).roundToPx()) }
-                        .background(Brush.verticalGradient(
-                            0f to tint.copy(alpha = 0f), .42f to tint.copy(alpha = .47f),
-                            .84f to tint.copy(alpha = .82f), 1f to tint.copy(alpha = .92f),
-                        )))
                 }
                 Dock(app, destinations, dockSource, rail, labels, Modifier.align(align).then(modal).safeDrawingPadding().then(bounds)
                     .offset { IntOffset(0, if (rail) 0 else ((size + gestureArea) * (1f - dockVisible.value)).roundToPx()) })

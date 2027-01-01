@@ -23,7 +23,6 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.geometry.isSpecified
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.PointerEventPass
@@ -34,15 +33,6 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
-import com.kyant.backdrop.Backdrop
-import com.kyant.backdrop.backdrops.layerBackdrop
-import com.kyant.backdrop.backdrops.rememberCombinedBackdrop
-import com.kyant.backdrop.backdrops.rememberLayerBackdrop
-import com.kyant.backdrop.drawBackdrop
-import com.kyant.backdrop.effects.lens
-import com.kyant.backdrop.highlight.Highlight
-import com.kyant.backdrop.shadow.InnerShadow
-import com.kyant.backdrop.shadow.Shadow
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
@@ -152,15 +142,9 @@ internal fun FloatingBottomDock(
     val visible = selected >= 0 || touch != null
     val pad = if (labels) 12.dp else 8.dp
     Box(modifier.padding(horizontal = if (labels) 16.dp else 8.dp, vertical = pad)) {
-        // The solid Monet indicator slides behind the tabs. Only the glass
-        // lens records the shell and glyphs to refract them from above.
-        val face = if (liquid && source?.capabilities?.liquidGlass == true && !reduced)
-            rememberLayerBackdrop() else null
-        val surface = when {
-            monet -> Modifier.monetDockSurface()
-            face != null -> Modifier.layerBackdrop(face)
-            else -> Modifier
-        }
+        // The shell is the only page sampler. Recording its already sampled
+        // face and the tab glyphs for a second lens produced shifted doubles.
+        val surface = if (monet) Modifier.monetDockSurface() else Modifier
         Box(Modifier.matchParentSize().then(surface)) {
             if (monet) {
                 val colors = MaterialTheme.colorScheme
@@ -172,11 +156,7 @@ internal fun FloatingBottomDock(
                     lerp(colors.primaryContainer, colors.primary, .20f) else colors.primaryContainer
                 if (visible) SlidingIndicator(tabs.size, motion, Modifier.background(selectedColor, CircleShape))
             } else {
-                Spacer(Modifier.matchParentSize().graphicsLayer {
-                    translationX = (if (rtl) -1 else 1) * motion.stretch * 4.dp.toPx()
-                    scaleX = 1f + motion.pressure * 14.dp.toPx() / size.width.coerceAtLeast(1f)
-                    scaleY = 1f + motion.pressure * .045f
-                }.dockShell(source, liquid, motion, tabs.size, rtl))
+                Spacer(Modifier.matchParentSize().dockShell(source, liquid, motion, tabs.size, rtl))
             }
             Row(Modifier.fillMaxSize().padding(4.dp).then(gesture).selectableGroup(),
                 verticalAlignment = Alignment.CenterVertically) {
@@ -187,8 +167,7 @@ internal fun FloatingBottomDock(
             }
         }
         if (visible && !monet) {
-            val backdrop = if (face != null && source != null) rememberCombinedBackdrop(source.layer, face) else null
-            SlidingIndicator(tabs.size, motion, Modifier.dockLens(backdrop, motion, tabs.lastIndex, rtl))
+            SlidingIndicator(tabs.size, motion, Modifier.dockLens(motion, tabs.lastIndex, rtl))
         }
     }
 }
@@ -232,18 +211,23 @@ private fun Modifier.dockShell(
     val settings = LocalMobile.current.settings
     val light = LocalGlassLighting.current
     val dark = colors.surface.luminance() < .5f
-    val base = if (source == null) Modifier.glassFallback(colors, CircleShape, liquid) else {
+    val transform: GraphicsLayerScope.() -> Unit = {
+        translationX = (if (rtl) -1 else 1) * motion.stretch * 4.dp.toPx()
+        scaleX = 1f + motion.pressure * 14.dp.toPx() / size.width.coerceAtLeast(1f)
+        scaleY = 1f + motion.pressure * .045f
+    }
+    val base = if (source == null) Modifier.graphicsLayer(transform).glassFallback(colors, CircleShape, liquid) else {
         val effect = glassEffect(if (liquid) "liquidGlass" else "frosted", source.capabilities)
         val clarity = settings.glassValue("glassClarity", .45f, 1f)
         val blur = settings.glassValue("glassBlur", 16f, 48f)
         // Suppress legible text from scrolling rows when the user sets blur to zero.
         val opacity = if (blur < 4f) .90f else if (liquid) .52f - .35f * clarity else .84f - .16f * clarity
-        Modifier.sampleGlass(source, effect, CircleShape, colors.surface.copy(alpha = opacity), blur.dp, 24.dp)
+        Modifier.sampleGlass(source, effect, CircleShape, colors.surface.copy(alpha = opacity), blur.dp, 4.dp, transform)
     }
-    return floatingGlassEdge(source != null).then(base).drawWithCache {
+    return then(base).floatingGlassEdge(source != null).drawWithCache {
         val corner = CornerRadius(size.minDimension / 2f)
         val radius = size.height.coerceAtLeast(1f) * 1.35f
-        val strength = light.highlight * if (dark) .16f else .43f
+        val strength = light.highlight * if (dark) .07f else .13f
         onDrawBehind {
             if (motion.pressure > 0f && strength > 0f) {
                 val p = (motion.position + .5f) / count
@@ -256,7 +240,7 @@ private fun Modifier.dockShell(
 }
 
 @Composable
-private fun Modifier.dockLens(backdrop: Backdrop?, motion: DockMotion, lastIndex: Int, rtl: Boolean): Modifier {
+private fun Modifier.dockLens(motion: DockMotion, lastIndex: Int, rtl: Boolean): Modifier {
     val colors = MaterialTheme.colorScheme
     val dark = colors.surface.luminance() < .5f
     val light = LocalGlassLighting.current
@@ -265,7 +249,7 @@ private fun Modifier.dockLens(backdrop: Backdrop?, motion: DockMotion, lastIndex
         scaleX = motion.widthScale
         scaleY = motion.heightScale
     }
-    val optical = if (backdrop == null) graphicsLayer(scale).drawWithCache {
+    val optical = graphicsLayer(scale).drawWithCache {
         val corner = CornerRadius(size.minDimension / 2f)
         val edge = if (dark) Color.Black else colors.onSurface
         val strokes = List(4) { Stroke((it + 1).dp.toPx() * 2f) }
@@ -275,18 +259,7 @@ private fun Modifier.dockLens(backdrop: Backdrop?, motion: DockMotion, lastIndex
                     alpha = motion.pressure * (4 - i) * .008f, style = stroke)
             }
         }
-    } else drawBackdrop(
-        backdrop = backdrop, shape = { CircleShape }, layerBlock = scale,
-        effects = {
-            val p = motion.pressure
-            if (p > .001f && size.isSpecified && size.minDimension > 0f) {
-                lens(10.dp.toPx() * p, 14.dp.toPx() * p, chromaticAberration = true)
-            }
-        },
-        highlight = { Highlight(alpha = (motion.pressure * light.highlight * light.edge).coerceAtMost(1f)) },
-        shadow = { Shadow(radius = 12.dp, alpha = motion.pressure) },
-        innerShadow = { InnerShadow(radius = 6.dp, alpha = .56f * motion.pressure) },
-    )
+    }
     val shade = if (dark) Color.White else colors.onSurface
     val glint = (light.highlight * light.edge).coerceAtMost(1f)
     return optical.drawWithCache {
@@ -296,16 +269,8 @@ private fun Modifier.dockLens(backdrop: Backdrop?, motion: DockMotion, lastIndex
         val stroke = Stroke(width = line)
         val rim = Brush.linearGradient(0f to Color.White, .32f to Color.White.copy(alpha = .25f),
             .65f to colors.primary.copy(alpha = .24f), 1f to Color.White)
-        // Software rendering cannot bend the content beyond the dock. Shade only
-        // the curved ends of the lens and keep the centre clear over the labels.
-        val reflected = if (backdrop == null) {
-            val tint = if (dark) Color.Black else colors.primary
-            val band = tint.copy(alpha = if (dark) .42f else .13f)
-            Brush.verticalGradient(0f to Color.White.copy(alpha = .42f), .035f to band,
-                .12f to band, .18f to Color.Transparent, .82f to Color.Transparent,
-                .90f to band, .97f to band, 1f to Color.White.copy(alpha = .38f))
-        } else Brush.verticalGradient(0f to Color.White.copy(alpha = .20f),
-            .14f to Color.Transparent, .81f to Color.Transparent, 1f to colors.primary.copy(alpha = .16f))
+        val reflected = Brush.verticalGradient(0f to Color.White.copy(alpha = .10f),
+            .12f to Color.Transparent, .88f to Color.Transparent, 1f to Color.White.copy(alpha = .06f))
         onDrawBehind {
             val p = motion.pressure
             drawRoundRect(shade, cornerRadius = corner, alpha = (if (dark) .105f else .08f) * (1f - .76f * p))

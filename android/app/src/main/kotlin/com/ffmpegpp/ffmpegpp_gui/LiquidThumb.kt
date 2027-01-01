@@ -19,6 +19,7 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.GraphicsLayerScope
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.drawOutline
 import androidx.compose.ui.graphics.lerp
@@ -53,16 +54,17 @@ internal fun LiquidThumb(
     val pressure = animateFloatAsState(if (held && !reduced) 1f else 0f,
         if (reduced) snap() else spring(.62f, 450f), label = "thumb lift")
     val light = LocalGlassLighting.current
-    val glass = if (track != null) Modifier.sampleGlass(track, GlassEffect.Liquid, CircleShape,
-        Color.White.copy(alpha = .28f), 1.dp, 5.dp) else Modifier
-    val white = if (enabled) Color.White else colors.surfaceVariant
-    val base = lerp(white, colors.primary, .08f)
-    Box(modifier.graphicsLayer {
+    val transform: GraphicsLayerScope.() -> Unit = {
         val deform = if (reduced) 0f else stretch()
         val lift = pressure.value
         scaleX = 1f + .24f * lift + .14f * deform
         scaleY = 1f + .30f * lift - .05f * deform
-    }.shadow(3.dp, CircleShape, clip = false).then(glass)
+    }
+    val glass = if (track != null) Modifier.sampleGlass(track, GlassEffect.Liquid, CircleShape,
+        Color.White.copy(alpha = .28f), 1.dp, 4.dp, transform) else Modifier.graphicsLayer(transform)
+    val white = if (enabled) Color.White else colors.surfaceVariant
+    val base = lerp(white, colors.primary, .08f)
+    Box(modifier.then(glass).shadow(2.dp, CircleShape, clip = false)
         .drawWithCache {
             val outline = CircleShape.createOutline(size, layoutDirection, this)
             onDrawBehind {

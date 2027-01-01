@@ -47,6 +47,9 @@ internal fun Modifier.glassPress(
     val lift by animateFloatAsState(if (pressed || touching) 1f else 0f,
         spring(dampingRatio = .67f, stiffness = 550f), label = "glass press")
     val strength = LocalGlassLighting.current.highlight
+    // Backdrop-aware surfaces own their transform so the wallpaper can be
+    // counter-transformed. Keep generic sampled buttons stationary here.
+    val sampled = currentGlassSource() != null
     var origin by remember { mutableStateOf(Offset.Zero) }
     var point by remember { mutableStateOf(Offset.Zero) }
     return pointerInput(source) {
@@ -67,6 +70,7 @@ internal fun Modifier.glassPress(
             }
         }
     }.graphicsLayer {
+        if (sampled) return@graphicsLayer
         val progress = lift
         val drag = point - origin
         val limit = 3.dp.toPx()

@@ -21,6 +21,9 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
@@ -29,6 +32,7 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -74,12 +78,15 @@ fun SettingsPage(app: MobileApp) {
     Column(Modifier.fillMaxSize().imePadding(), horizontalAlignment = Alignment.CenterHorizontally) {
         if (page != null) {
             PageHeader(app.t(page.zh, page.en), onBack = ::back)
-            if (page.id == "about") AboutBrand(app)
             key(page.id) {
-                LazyColumn(Modifier.widthIn(max = 760.dp).fillMaxWidth().weight(1f),
-                    contentPadding = workspaceListPadding(horizontal = margin, top = 6.dp, bottom = margin)) {
-                    item(page.id) {
-                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) { SettingsDetail(app, page.id) }
+                if (page.id == "about") {
+                    AboutContent(app, Modifier.weight(1f))
+                } else {
+                    LazyColumn(Modifier.widthIn(max = 760.dp).fillMaxWidth().weight(1f),
+                        contentPadding = workspaceListPadding(horizontal = margin, top = 6.dp, bottom = margin)) {
+                        item(page.id) {
+                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) { SettingsDetail(app, page.id) }
+                        }
                     }
                 }
             }
@@ -135,6 +142,40 @@ fun SettingsPage(app: MobileApp) {
 }
 
 @Composable
+private fun AboutContent(app: MobileApp, modifier: Modifier = Modifier) {
+    val list = rememberLazyListState()
+    val density = LocalDensity.current
+    var brandHeight by remember { mutableIntStateOf(with(density) { 124.dp.roundToPx() }) }
+    val reducedMotion = LocalMotionDisabled.current
+    val collapsed by remember(list, brandHeight) { derivedStateOf {
+        list.firstVisibleItemIndex > 0 || list.firstVisibleItemScrollOffset >= brandHeight * .5f
+    } }
+    BoxWithConstraints(modifier.widthIn(max = 760.dp).fillMaxWidth()) {
+        val padding = workspaceListPadding(horizontal = 12.dp, top = 0.dp, bottom = 12.dp)
+        val minimumCardsHeight = (maxHeight - padding.calculateBottomPadding()).coerceAtLeast(0.dp)
+        LazyColumn(Modifier.fillMaxSize().testTag("about-cards"), state = list,
+            contentPadding = padding,
+            verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            // This scrollable space lets cards rise continuously as the fixed brand fades.
+            item("brand-space") { Spacer(Modifier.height(with(density) { brandHeight.toDp() })) }
+            item("about-actions") {
+                Column(Modifier.heightIn(min = minimumCardsHeight), verticalArrangement = Arrangement.spacedBy(8.dp)) { AboutSettings(app) }
+            }
+        }
+        AboutBrand(app, Modifier.align(Alignment.TopCenter).onSizeChanged { brandHeight = it.height }
+            .graphicsLayer {
+                val progress = if (list.firstVisibleItemIndex > 0) 1f
+                    else (list.firstVisibleItemScrollOffset.toFloat() / brandHeight.coerceAtLeast(1)).coerceIn(0f, 1f)
+                // Finish fading before the rising card reaches the brand text.
+                val fade = (progress * 2f).coerceAtMost(1f)
+                alpha = 1f - fade
+                scaleX = if (reducedMotion) 1f else 1f - .25f * fade
+                scaleY = scaleX
+            }.then(if (collapsed) Modifier.clearAndSetSemantics { } else Modifier))
+    }
+}
+
+@Composable
 private fun DestinationRow(app: MobileApp, entry: SettingDestination, query: SettingsQuery,
                            match: SettingSearchItem?, open: () -> Unit) {
     val icon = when (entry.id) {
@@ -179,8 +220,10 @@ private fun DestinationRow(app: MobileApp, entry: SettingDestination, query: Set
         } else Icon(icon, null, tint = colors.primary)
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
             if (match != null) Text(highlight(app.t(entry.group.zh, entry.group.en)),
-                style = MaterialTheme.typography.labelMedium, color = colors.primary)
-            Text(highlight(app.t(entry.zh, entry.en)), style = MaterialTheme.typography.bodyLarge)
+                style = MaterialTheme.typography.labelMedium, color = colors.primary,
+                maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
+            Text(highlight(app.t(entry.zh, entry.en)), style = MaterialTheme.typography.bodyLarge,
+                maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
             val hint = match?.summary ?: when (entry.id) {
                 "about" -> BuildConfig.VERSION_NAME
                 "language" -> when (app.settings.optString("language", "zh")) {
@@ -191,10 +234,12 @@ private fun DestinationRow(app: MobileApp, entry: SettingDestination, query: Set
                 }
                 else -> app.t(entry.summaryZh, entry.summaryEn)
             }
-            Text(highlight(hint), color = colors.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
+            Text(highlight(hint), color = colors.onSurfaceVariant, style = MaterialTheme.typography.bodySmall,
+                maxLines = 2, overflow = TextOverflow.Ellipsis)
             if (match != null) {
                 val evidence = query.evidence(match)
-                if (evidence.isNotEmpty()) Text(highlight(evidence.joinToString(" · ")), style = MaterialTheme.typography.bodySmall)
+                if (evidence.isNotEmpty()) Text(highlight(evidence.joinToString(" · ")),
+                    style = MaterialTheme.typography.bodySmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
             }
         }
         Icon(Icons.Rounded.ChevronRight, null, tint = colors.onSurfaceVariant)
@@ -339,17 +384,21 @@ private fun UpdateSettings(app: MobileApp) {
 }
 
 @Composable
-private fun AboutBrand(app: MobileApp) {
+private fun AboutBrand(app: MobileApp, modifier: Modifier = Modifier) {
     val icon by produceState<ImageBitmap?>(null, app) {
         value = withContext(Dispatchers.IO) { runCatching {
             app.context.assets.open("about/app-icon.png").use { BitmapFactory.decodeStream(it)?.asImageBitmap() }
         }.getOrNull() }
     }
-    Column(Modifier.widthIn(max = 760.dp).fillMaxWidth().testTag("about-brand").padding(12.dp),
-        horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        icon?.let { Image(it, null, Modifier.size(76.dp).clip(MaterialTheme.shapes.medium)) }
-        Text("FFmpeg++", style = MaterialTheme.typography.headlineSmall, color = MaterialTheme.colorScheme.primary)
-        Text(BuildConfig.VERSION_NAME + " (" + BuildConfig.VERSION_CODE + ")")
+    Column(modifier.widthIn(max = 760.dp).fillMaxWidth().testTag("about-brand").padding(horizontal = 12.dp, vertical = 8.dp),
+        horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Box(Modifier.size(56.dp), contentAlignment = Alignment.Center) {
+            icon?.let { Image(it, null, Modifier.fillMaxSize().clip(MaterialTheme.shapes.medium)) }
+        }
+        Text("FFmpeg++", style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.primary,
+            maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
+        Text(BuildConfig.VERSION_NAME + " (" + BuildConfig.VERSION_CODE + ")",
+            style = MaterialTheme.typography.bodySmall, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
     }
 }
 

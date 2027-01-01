@@ -64,14 +64,15 @@ fun PageHeader(title: String, subtitle: String? = null, onBack: (() -> Unit)? = 
         Box(Modifier.weight(1f).padding(start = if (onBack != null) 6.dp else 0.dp, end = 4.dp)) {
             @Composable fun Labels(modifier: Modifier) {
                 Column(modifier, verticalArrangement = Arrangement.Center) {
-                    Text(title, Modifier.semantics { heading() }, maxLines = 2, overflow = TextOverflow.Ellipsis,
+                    Text(title, Modifier.semantics { heading() }, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis,
                         style = MaterialTheme.typography.titleLarge)
                     if (!subtitle.isNullOrBlank()) Text(subtitle, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        style = MaterialTheme.typography.bodySmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        style = MaterialTheme.typography.bodySmall, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
                 }
             }
             if (glass) HeaderCapsule {
-                Labels(Modifier.defaultMinSize(minHeight = 48.dp).padding(horizontal = 16.dp, vertical = 8.dp))
+                Labels(Modifier.widthIn(max = 260.dp).defaultMinSize(minHeight = 48.dp)
+                    .padding(horizontal = 16.dp, vertical = 8.dp))
             } else Labels(Modifier)
         }
         if (actions != null) HeaderCapsule(actions = actions)

@@ -53,18 +53,19 @@ internal fun PluginSearch(app: MobileApp, value: String, hint: String, onChange:
 internal fun PluginCard(name: String, version: String, supporting: String, icon: @Composable () -> Unit,
                         content: @Composable ColumnScope.() -> Unit) {
     val colors = MaterialTheme.colorScheme
-    Panel(contentPadding = PaddingValues(start = 16.dp, top = 16.dp, end = 16.dp, bottom = 8.dp), filled = true) {
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            Surface(Modifier.size(36.dp), shape = CircleShape, color = colors.primaryContainer,
+    Panel(contentPadding = PaddingValues(start = 14.dp, top = 12.dp, end = 14.dp, bottom = 6.dp), filled = true) {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically) {
+            Surface(Modifier.size(32.dp), shape = CircleShape, color = colors.primaryContainer,
                 contentColor = colors.onPrimaryContainer) {
                 Box(contentAlignment = Alignment.Center) { icon() }
             }
             Column(Modifier.weight(1f)) {
-                Text(name, style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                Text(name, style = MaterialTheme.typography.titleMedium, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
                 if (supporting.isNotBlank()) Text(supporting, style = MaterialTheme.typography.bodySmall,
                     color = colors.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
-            Text("v$version", Modifier.widthIn(max = 94.dp).background(colors.onSurface.copy(alpha = .055f), CircleShape)
+            Text("v$version", Modifier.widthIn(max = 76.dp).background(colors.onSurface.copy(alpha = .055f), CircleShape)
                 .padding(horizontal = 8.dp, vertical = 2.dp), style = MaterialTheme.typography.labelSmall,
                 color = colors.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }

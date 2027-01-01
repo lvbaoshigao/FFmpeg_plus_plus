@@ -71,9 +71,17 @@ class EditorLandscapeTest {
     private fun button(text: String) = compose.onNodeWithContentDescription(text).assertIsDisplayed()
     private fun canvas() = compose.onNodeWithContentDescription("节点画布", substring = true)
         .assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+    private fun assertZoomAtLeftCenter() {
+        val canvas = canvas()
+        val zoom = compose.onNodeWithTag("editor-zoom-toolbar").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        assertEquals(canvas.left + with(compose.density) { 8.dp.toPx() }, zoom.left, 1f)
+        assertEquals(canvas.center.y, zoom.center.y, 1f)
+        assertTrue(zoom.top >= canvas.top && zoom.bottom <= canvas.bottom && zoom.right <= canvas.right)
+    }
 
     @Test fun gridStyleAndBackgroundAreIndependentOfFreeAndSnappedDragging() {
         val app = launch("material")
+        assertZoomAtLeftCenter()
         val session = compose.runOnIdle { checkNotNull(app.mcp.editor) }
         val surface = compose.onNodeWithContentDescription("节点画布", substring = true)
         fun positions() = compose.runOnIdle { session.graph.nodes.map { it.editorFrame().topLeft } }
@@ -120,13 +128,17 @@ class EditorLandscapeTest {
 
     @Test fun toolsAndPropertiesShareTheCanvasAndKeepHistory() {
         val app = launch("material")
+        assertZoomAtLeftCenter()
         val full = canvas()
         assertTrue(full.height > view.height * .60f)
         compose.onAllNodesWithContentDescription("添加节点").onLast().assertIsDisplayed().performClick()
         val reduced = canvas()
+        assertZoomAtLeftCenter()
         assertTrue(reduced.width < full.width && reduced.width >= full.width * .4f)
         val search = compose.onNode(hasSetTextAction()).assertIsDisplayed()
         assertTrue(search.fetchSemanticsNode().boundsInRoot.left >= reduced.right)
+        val searchArea = compose.onNodeWithTag("editor-library-search-area").fetchSemanticsNode().boundsInRoot
+        assertEquals(searchArea.width * .8f, search.fetchSemanticsNode().boundsInRoot.width, 1f)
         capture("tools")
         search.performTextInput("截取")
         compose.onNodeWithText("片段截取").performScrollTo().performClick()
@@ -149,6 +161,7 @@ class EditorLandscapeTest {
     @Test @Config(qualifiers = "w640dp-h320dp-land-xhdpi")
     fun compactGlassKeepsTheCanvasTallAndReleasesRotationOnExit() {
         val app = launch("liquidGlass")
+        assertZoomAtLeftCenter()
         val initial = compose.runOnIdle { activity.requestedOrientation }
         button("横屏编辑").performClick()
         button("跟随系统方向").assertWidthIsAtLeast(48.dp)

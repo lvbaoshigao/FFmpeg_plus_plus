@@ -14,8 +14,11 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.ViewRootForTest
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.text.TextLayoutResult
 import kotlinx.coroutines.async
 import kotlinx.coroutines.runBlocking
 import org.json.JSONArray
@@ -62,8 +65,8 @@ class PluginCardsTest {
         bitmap.recycle()
     }
 
-    private fun catalog(source: PluginSource, version: String): PluginCatalog {
-        val descriptor = JSONObject("""{"schema_version":1,"id":"test.catalog","name":"创作工具","description":"示例",
+    private fun catalog(source: PluginSource, version: String, sourceName: String): PluginCatalog {
+        val descriptor = JSONObject("""{"schema_version":1,"id":"test.catalog","name":"$sourceName","description":"示例",
             "homepage":"https://example.org","modules":"modules.json"}""")
         val modules = JSONArray()
         val commit = "a".repeat(40)
@@ -79,14 +82,14 @@ class PluginCardsTest {
         return PluginCatalog(source, descriptor, index, 0L)
     }
 
-    private fun market(app: MobileApp, version: String) {
+    private fun market(app: MobileApp, version: String, sourceName: String = "创作工具") {
         compose.setContent {
             view = LocalView.current
             MobileTheme(app) {
                 CompositionLocalProvider(LocalContentColor provides MaterialTheme.colorScheme.onBackground) {
                     Box(Modifier.fillMaxSize()) {
                         WorkspaceBackdrop(app)
-                        Box(Modifier.safeDrawingPadding()) { MarketPage(app) { catalog(it, version) } }
+                        Box(Modifier.safeDrawingPadding()) { MarketPage(app) { catalog(it, version, sourceName) } }
                     }
                 }
             }
@@ -96,6 +99,33 @@ class PluginCardsTest {
         val badge = compose.onNodeWithText("v$version").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
         assertTrue(title.right < badge.left && title.height > badge.height)
         assertTrue(badge.right < view.width - 25 * view.resources.displayMetrics.density)
+        val layouts = mutableListOf<TextLayoutResult>()
+        compose.onNodeWithText("响度标准化").performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
+        assertEquals("Plugin names must remain on one readable line", 1, layouts.single().lineCount)
+        assertTrue("The version badge must leave room for the plugin name",
+            badge.width <= 76 * view.resources.displayMetrics.density + 1)
+        assertCompactMarketControls()
+    }
+
+    private fun textLayout(node: SemanticsNodeInteraction): TextLayoutResult {
+        val layouts = mutableListOf<TextLayoutResult>()
+        node.performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
+        return layouts.single()
+    }
+
+    private fun assertCompactMarketControls() {
+        val heading = textLayout(compose.onNodeWithText("插件市场").assertIsDisplayed())
+        assertEquals("The market heading stays on one line", 1, heading.lineCount)
+        assertFalse("Actions must leave room for the complete market heading", heading.isLineEllipsized(0))
+        val filter = compose.onNodeWithTag("market-source-filter").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        assertTrue("The source pill must leave space beside it on a phone", filter.width < view.width * .66f)
+        val label = textLayout(compose.onNodeWithTag("market-source-label", useUnmergedTree = true))
+        assertEquals("The source label remains on one line", 1, label.lineCount)
+        val install = compose.onNodeWithTag("market-install-demo.audio").fetchSemanticsNode().boundsInRoot
+        val installLabel = compose.onNode(hasText("下载") and hasAnyAncestor(hasTestTag("market-install-demo.audio")),
+            useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+        assertTrue("The install pill has one icon gap instead of duplicated spacing",
+            install.width - installLabel.width <= 52 * view.resources.displayMetrics.density + 1)
     }
 
     @Test fun marketAdaptsToMonetAndGlassWithoutReopening() {
@@ -106,12 +136,18 @@ class PluginCardsTest {
         compose.runOnIdle { app.put("colorMode", "dark") }
         capture("monet-dark")
         compose.runOnIdle { app.putSettings(navigationPresetValues("liquidGlass")) }
+        assertCompactMarketControls()
         capture("glass-dark")
+        compose.onNode(hasSetTextAction()).assertDoesNotExist()
+        val search = compose.onNodeWithContentDescription("搜索插件").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        assertEquals("The search action must have a circular footprint", search.width, search.height, 1f)
+        compose.onNodeWithContentDescription("搜索插件").performClick()
         compose.onNode(hasSetTextAction()).performTextInput("video")
         compose.onNodeWithText("画面裁剪").assertIsDisplayed()
         compose.onNodeWithText("响度标准化").assertDoesNotExist()
-        compose.onNodeWithContentDescription("清空搜索").performClick()
+        compose.onNodeWithContentDescription("清除搜索").performClick()
         compose.onNodeWithText("响度标准化").assertIsDisplayed()
+        compose.onNodeWithContentDescription("关闭搜索").performClick()
         compose.onNodeWithContentDescription("管理插件源").performClick()
         val sources = compose.onNodeWithContentDescription("新增软件源").assertIsDisplayed().fetchSemanticsNode()
         capture("sources", (sources.root as ViewRootForTest).view)
@@ -121,8 +157,17 @@ class PluginCardsTest {
     fun longVersionStaysInTheHeaderAndCanBeReadInDetails() {
         val app = app()
         val longVersion = "1.4.0-rc.1+build.01234567890123456789"
+        val longSource = "移动端音频视频与色彩调色创作工具插件源"
         compose.runOnUiThread { app.put("fontSize", 21) }
-        market(app, longVersion)
+        market(app, longVersion, longSource)
+        compose.onNodeWithTag("market-source-filter").performClick()
+        compose.onNodeWithText(longSource).performClick()
+        compose.onNodeWithTag("market-source-filter").assert(
+            SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, longSource))
+        val sourceLabel = textLayout(compose.onNodeWithTag("market-source-label", useUnmergedTree = true))
+        assertEquals(1, sourceLabel.lineCount)
+        assertTrue("Long source names use ellipsis instead of stretching the pill", sourceLabel.isLineEllipsized(0))
+        assertCompactMarketControls()
         capture("compact")
         compose.onAllNodesWithText("详情").onFirst().performClick()
         compose.onNodeWithText("demo.audio  v$longVersion").assertIsDisplayed()

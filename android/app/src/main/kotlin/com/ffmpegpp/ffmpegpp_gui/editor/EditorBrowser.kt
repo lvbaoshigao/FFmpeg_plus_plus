@@ -11,19 +11,20 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.selection.SelectionContainer
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.background
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import org.json.JSONObject
 
@@ -39,10 +40,10 @@ internal fun EditorChoiceRow(options: Map<String, String>, value: String, choose
 
 @Composable
 private fun Search(s: EditorSession, query: String, change: (String) -> Unit) {
-    AppTextField(query, change, Modifier.fillMaxWidth(), singleLine = true,
-        label = { Text(s.t("搜索名称、类型或 ID", "Search name, type or ID")) },
-        leadingIcon = { Icon(Icons.Default.Search, null) },
-        trailingIcon = { if (query.isNotEmpty()) LiquidIconButton({ change("") }) { Icon(Icons.Default.Clear, s.t("清空", "Clear")) } },
+    AppTextField(query, change, Modifier.fillMaxWidth().testTag("editor-library-search"), singleLine = true,
+        label = { Text(s.t("搜索节点", "Search nodes"), maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis) },
+        leadingIcon = { TablerPillIcon(NativePillIcon.Search, null) },
+        trailingIcon = { if (query.isNotEmpty()) LiquidIconButton({ change("") }) { TablerPillIcon(NativePillIcon.Close, s.t("清空", "Clear")) } },
     )
 }
 
@@ -85,54 +86,68 @@ internal fun EditorToolbox(s: EditorSession, compact: Boolean = false) {
     val layout = settings.optString("nodeEditorElementLayout").takeIf { it in listOf("list", "compact") } ?: "double"
     val listLayout = layout == "list"
     val dense = layout == "compact"
+    val fontScale = LocalDensity.current.fontScale.coerceAtLeast(1f)
     val list = rememberLazyListState()
     LaunchedEffect(query, group, usage) { list.scrollToItem(0) }
-    LazyColumn(state = list, contentPadding = PaddingValues(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        item {
-            Panel(contentPadding = PaddingValues(if (compact) 8.dp else 16.dp)) {
-                Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
-                    Box(Modifier.weight(1f)) { Search(s, query) { query = it } }
-                    if (compact && wire != null) LiquidIconButton({ filters = !filters }, tonal = filters) {
-                        Icon(Icons.Default.Tune, s.t("插入选项", "Insertion options"))
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        // Include the favorite action and text padding when deciding whether two
+        // cards fit. Large fonts and narrow side panels fall back to a readable row.
+        val minCardWidth = (if (dense) 136.dp else 160.dp) * fontScale
+        val columns = if (listLayout || maxWidth < minCardWidth * 2 + 32.dp) 1 else 2
+        LazyColumn(state = list, contentPadding = PaddingValues(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            item {
+                Panel(contentPadding = PaddingValues(if (compact) 8.dp else 16.dp)) {
+                    Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                        Box(Modifier.weight(1f).testTag("editor-library-search-area")) {
+                            Box(Modifier.fillMaxWidth(.8f)) { Search(s, query) { query = it } }
+                        }
+                        if (compact && wire != null) LiquidIconButton({ filters = !filters }, tonal = filters) {
+                            TablerPillIcon(NativePillIcon.Adjustments, s.t("插入选项", "Insertion options"))
+                        }
                     }
-                }
-                if (s.clipboard != null && s.insertAt != null) {
-                    TextButton({ s.paste(s.insertAt); s.panel = null }) { Text(s.t("粘贴到此处", "Paste here")) }
-                }
-                EditorChoiceRow(groups, group) { group = it }
-                EditorToolboxLayout(s, layout, usage)
-                if (!compact || filters) {
-                    if (wire != null) ToggleRow(s.t("插入数据连线", "Insert into media wire"), insert,
-                        s.endpoint(wire.editorFrom) + " → " + s.endpoint(wire.editorTo)) { insert = it }
+                    if (s.clipboard != null && s.insertAt != null) {
+                        TextButton({ s.paste(s.insertAt); s.panel = null }) { Text(s.t("粘贴到此处", "Paste here"), maxLines = 1, softWrap = false) }
+                    }
+                    EditorChoiceRow(groups, group) { group = it }
+                    EditorToolboxLayout(s, layout, usage)
+                    if (!compact || filters) {
+                        if (wire != null) ToggleRow(s.t("插入数据连线", "Insert into media wire"), insert,
+                            s.endpoint(wire.editorFrom) + " → " + s.endpoint(wire.editorTo)) { insert = it }
+                    }
                 }
             }
-        }
-        if (entries.isEmpty()) item { Text(s.t("没有匹配的节点，可更换类别或清空搜索", "No matches. Change category or clear the search.")) }
-        items(entries.chunked(if (listLayout) 1 else 2)) { row ->
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                row.forEach { entry ->
-                    val favorite = entry.key in favorites
-                    val add = { s.add(entry, if (insert && entry.category != "control") wire else null) }
-                    val star: @Composable () -> Unit = {
-                        LiquidIconButton({ s.favorite(entry.key) }, if (dense) Modifier.size(36.dp) else Modifier.size(48.dp)) {
-                            Icon(if (favorite) Icons.Default.Star else Icons.Default.StarBorder,
-                                if (favorite) s.t("取消收藏", "Unfavorite") else s.t("收藏", "Favorite"),
-                                modifier = if (dense) Modifier.size(18.dp) else Modifier.size(24.dp),
-                                tint = if (favorite) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
+            if (entries.isEmpty()) item { Text(s.t("没有匹配的节点，可更换类别或清空搜索", "No matches. Change category or clear the search.")) }
+            items(entries.chunked(columns)) { row ->
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    row.forEach { entry ->
+                        val favorite = entry.key in favorites
+                        val add = { s.add(entry, if (insert && entry.category != "control") wire else null) }
+                        val star: @Composable () -> Unit = {
+                            LiquidIconButton({ s.favorite(entry.key) }, if (dense) Modifier.size(36.dp) else Modifier.size(48.dp)) {
+                                FavoriteStar(favorite,
+                                    if (favorite) s.t("取消收藏", "Unfavorite") else s.t("收藏", "Favorite"),
+                                    modifier = Modifier.size(if (dense) 18.dp else 22.dp))
+                            }
+                        }
+                        AppSurface(onClick = add, modifier = Modifier.weight(1f).heightIn(min = 48.dp)
+                            .testTag("editor-library-card"), shape = MaterialTheme.shapes.medium,
+                            color = MaterialTheme.colorScheme.surfaceContainerHigh) {
+                            Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                                Column(Modifier.weight(1f).padding(start = if (dense) 8.dp else 12.dp,
+                                    top = if (dense) 6.dp else 10.dp, bottom = if (dense) 6.dp else 10.dp)) {
+                                    Text(s.t(entry.zh, entry.en), Modifier.testTag("editor-library-title"),
+                                        style = if (dense) MaterialTheme.typography.labelMedium else MaterialTheme.typography.labelLarge,
+                                        maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
+                                    if (listLayout) Text(groups[entry.category] + " · " + entry.key,
+                                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                }
+                                star()
+                            }
                         }
                     }
-                    if (listLayout) SettingRow(s.t(entry.zh, entry.en), groups[entry.category] + " · " + entry.key, add) { star() }
-                    else AppSurface(onClick = add, modifier = Modifier.weight(1f), shape = MaterialTheme.shapes.medium,
-                        color = MaterialTheme.colorScheme.surfaceContainerHigh) {
-                        Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
-                            Text(s.t(entry.zh, entry.en), Modifier.weight(1f).padding(start = if (dense) 8.dp else 12.dp,
-                                top = if (dense) 6.dp else 10.dp, bottom = if (dense) 6.dp else 10.dp),
-                                style = if (dense) MaterialTheme.typography.labelMedium else MaterialTheme.typography.labelLarge)
-                            star()
-                        }
-                    }
+                    if (columns == 2 && row.size == 1) Spacer(Modifier.weight(1f))
                 }
-                if (!listLayout && row.size == 1) Spacer(Modifier.weight(1f))
             }
         }
     }
@@ -143,19 +158,19 @@ private fun EditorToolboxLayout(s: EditorSession, layout: String, usage: Boolean
     var sortMenu by remember { mutableStateOf(false) }
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        AppSurface(shape = CircleShape, color = MaterialTheme.colorScheme.surfaceContainerHigh) {
+        AppSurface(Modifier.testTag("editor-library-layout"), shape = CircleShape, color = MaterialTheme.colorScheme.surfaceContainerHigh) {
             Row(Modifier.selectableGroup().padding(3.dp)) {
                 listOf(
-                    Triple("list", Icons.Default.ViewAgenda, s.t("单列布局", "Single column layout")),
-                    Triple("double", Icons.Default.GridView, s.t("双列布局", "Two column layout")),
-                    Triple("compact", Icons.Default.ViewCompact, s.t("紧凑布局", "Compact layout")),
+                    Triple("list", NativePillIcon.LayoutList, s.t("单列布局", "Single column layout")),
+                    Triple("double", NativePillIcon.LayoutGrid, s.t("双列布局", "Two column layout")),
+                    Triple("compact", NativePillIcon.GridDots, s.t("紧凑布局", "Compact layout")),
                 ).forEach { (value, icon, label) ->
                     val selected = layout == value
                     Box(Modifier.size(36.dp).clip(CircleShape)
                         .background(if (selected) MaterialTheme.colorScheme.primaryContainer else androidx.compose.ui.graphics.Color.Transparent)
                         .selectable(selected, role = Role.RadioButton) { s.app.put("nodeEditorElementLayout", value) }
                         .semantics { contentDescription = label }, contentAlignment = Alignment.Center) {
-                        Icon(icon, null, Modifier.size(18.dp), tint = if (selected) MaterialTheme.colorScheme.onPrimaryContainer
+                        TablerPillIcon(icon, null, Modifier.size(18.dp), tint = if (selected) MaterialTheme.colorScheme.onPrimaryContainer
                             else MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 }
@@ -165,11 +180,11 @@ private fun EditorToolboxLayout(s: EditorSession, layout: String, usage: Boolean
         Box {
             LiquidIconButton({ sortMenu = true }, Modifier.size(40.dp).semantics {
                 stateDescription = if (usage) s.t("按使用次数排序", "Sort by frequency") else s.t("按名称排序", "Sort by name")
-            }) { Icon(Icons.Default.Sort, s.t("排序", "Sort"), Modifier.size(20.dp)) }
+            }) { TablerPillIcon(NativePillIcon.SortDescending, s.t("排序", "Sort"), Modifier.size(20.dp)) }
             GlassDropdownMenu(sortMenu, { sortMenu = false }) {
                 listOf(false to s.t("按名称排序", "Sort by name"), true to s.t("按使用次数排序", "Sort by frequency"))
                     .forEach { (frequency, label) ->
-                        AppMenuItem({ Text(label) }, {
+                        AppMenuItem({ Text(label, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis) }, {
                             s.app.put("editorSort", if (frequency) "usage" else "name")
                             sortMenu = false
                         }, selected = usage == frequency)
@@ -233,7 +248,7 @@ internal fun EditorPreview(s: EditorSession, readOnly: Boolean = false) {
                     else -> if (row.editorKind == "control") s.t("逻辑控制流", "Control flow") else s.t("媒体数据流", "Media flow")
                 }
                 SettingRow("${index + 1}. $title", info, { expanded = !expanded }) {
-                    Icon(if (expanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore, s.t("明细", "Details"))
+                    TablerPillIcon(if (expanded) NativePillIcon.ChevronUp else NativePillIcon.ChevronDown, s.t("明细", "Details"))
                 }
                 if (expanded) EditorJson(row)
                 if (!readOnly) Row(Modifier.horizontalScroll(rememberScrollState())) {
@@ -247,7 +262,7 @@ internal fun EditorPreview(s: EditorSession, readOnly: Boolean = false) {
                             }
                         }
                         s.panel = null
-                    }) { Text(s.t("定位", "Locate")) }
+                    }) { Text(s.t("定位", "Locate"), maxLines = 1, softWrap = false) }
                     TextButton({
                         when (category) {
                             "nodes" -> { s.cancelMode(); s.select(row.editorId) }
@@ -255,10 +270,11 @@ internal fun EditorPreview(s: EditorSession, readOnly: Boolean = false) {
                             else -> s.pickEdge(row.editorId)
                         }
                         s.panel = EditorPanel.Properties
-                    }) { Text(s.t("属性", "Properties")) }
+                    }) { Text(s.t("属性", "Properties"), maxLines = 1, softWrap = false) }
                     if (category == "nodes" && row.editorId !in graph.hidden) {
                         TextButton({ s.selecting = true; s.select(row.editorId, true) }) {
-                            Text(if (row.editorId in s.selected) s.t("取消选择", "Deselect") else s.t("选中", "Select"))
+                            Text(if (row.editorId in s.selected) s.t("取消选择", "Deselect") else s.t("选中", "Select"),
+                                maxLines = 1, softWrap = false)
                         }
                     }
                 }

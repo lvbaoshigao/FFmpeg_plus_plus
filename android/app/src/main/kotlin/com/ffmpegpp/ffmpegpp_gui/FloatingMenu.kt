@@ -238,14 +238,7 @@ internal fun FloatingMenuLayer(source: GlassSource?) {
                 else -> false
             }
         }.focusRequester(focus).focusable().padding(safe).padding(8.dp)) {
-            val surface = if (source == null) Modifier.glassFallback(colors, corner, !frosted)
-            else Modifier.sampleGlass(source, glassEffect(if (frosted) "frosted" else "liquidGlass", source.capabilities),
-                corner, colors.surfaceContainer.copy(alpha = if (frosted) .82f else
-                    .51f - .25f * prefs.glassValue("glassClarity", .45f, 1f)),
-                prefs.glassValue("glassBlur", 16f, 48f).coerceAtLeast(10f).dp, 12.dp)
-            Box(Modifier.fillMaxSize().layoutPanel(anchor, rtl, safe) {
-                panel = it
-            }.graphicsLayer {
+            val transform: GraphicsLayerScope.() -> Unit = {
                 // Keep the menu body and its measured rows out of the animation
                 // frame loop. Only the layer transform and outline change.
                 val t = phase.value
@@ -264,6 +257,14 @@ internal fun FloatingMenuLayer(source: GlassSource?) {
                 shape = animatedShape(t)
                 clip = true
                 shadowElevation = 14.dp.toPx()
+            }
+            val surface = if (source == null) Modifier.graphicsLayer(transform).glassFallback(colors, corner, !frosted)
+            else Modifier.sampleGlass(source, glassEffect(if (frosted) "frosted" else "liquidGlass", source.capabilities),
+                corner, colors.surfaceContainer.copy(alpha = if (frosted) .82f else
+                    .51f - .25f * prefs.glassValue("glassClarity", .45f, 1f)),
+                prefs.glassValue("glassBlur", 16f, 48f).coerceAtLeast(10f).dp, 4.dp, transform)
+            Box(Modifier.fillMaxSize().layoutPanel(anchor, rtl, safe) {
+                panel = it
             }.then(surface)
                 .drawWithCache {
                     val stroke = Stroke(.75.dp.toPx())

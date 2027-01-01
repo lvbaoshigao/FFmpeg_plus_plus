@@ -55,6 +55,8 @@ import kotlinx.coroutines.withContext
 private data class CreditProject(val name: String, val license: String, val zh: String, val en: String, val url: String)
 
 private val nativeCredits = listOf(
+    CreditProject("Tabler Icons", "MIT", "原生编辑器药丸控件与收藏星标的 SVG 图标。",
+        "SVG icons for native editor pill controls and favorite stars.", "https://github.com/tabler/tabler-icons"),
     CreditProject("Backdrop / Shapes", "Apache 2.0", "玻璃材质、折射与导航交互动效参考。",
         "Glass surfaces, refraction and navigation interaction reference.", "https://github.com/Kyant0/AndroidLiquidGlass"),
     CreditProject("Material Icons", "Apache 2.0", "Android 操作图标，底栏默认图标由应用自行绘制。",
@@ -90,6 +92,7 @@ private fun LicenseDialog(app: MobileApp, onClose: () -> Unit) {
         app.t("第三方声明", "Third-party notices") to "licenses/THIRD_PARTY_NOTICES.md",
         "Apache 2.0" to "licenses/Apache-2.0.txt",
         "NanoHTTPD" to "licenses/nanohttpd.txt",
+        "Tabler Icons · MIT" to "licenses/tabler-icons.txt",
         "JSON for Modern C++" to "licenses/nlohmann-json.txt",
         "miniz" to "licenses/miniz.txt",
         "WAMR" to "licenses/LICENSE-WAMR",

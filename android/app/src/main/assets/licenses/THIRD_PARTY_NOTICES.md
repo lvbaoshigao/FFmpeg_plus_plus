@@ -7,7 +7,7 @@ The root LICENSE covers the original FFmpeg++ work. It follows the [MITNC v1.1 t
 ## Interface and icons
 
 - The Android UI draws its navigation symbols in `GlassDockIcon.kt` and uses AndroidX Compose Material Icons 1.7.8. Material Icons, [Kyant Backdrop 1.0.6](https://github.com/Kyant0/AndroidLiquidGlass) and Shapes 1.2.0 use Apache-2.0. See `android/app/src/main/assets/licenses/Apache-2.0.txt`. The navigation interaction design draws on the LiquidBottomTabs demo.
-- The Android app does not ship the Flutter Tabler SVG collection. References to Tabler in the SDK identify compatible icon keys. Plugin authors supply their own images and licenses. For the original Flutter artwork see [Tabler Icons](https://github.com/tabler/tabler-icons/tree/85e870dbe8680c2d6deefd062122d30ef1544a41), Copyright (c) 2020-2026 Paweł Kuna, MIT.
+- Favorite stars and node editor pill controls use SVG paths from [Tabler Icons v3.36.0](https://github.com/tabler/tabler-icons/tree/v3.36.0), converted from SVG to Android vector drawables. Copyright (c) 2020-2025 Paweł Kuna, MIT. The complete license is in `android/app/src/main/assets/licenses/tabler-icons.txt`. Other Tabler keys in the SDK identify compatible icon keys; plugin authors supply their own images and licenses.
 - NanoHTTPD 2.3.1 retains its BSD-3-Clause license in `android/app/src/main/assets/licenses/nanohttpd.txt`.
 - APKs carry the project license in `assets/plugin_sdk/LICENSE` and separate notices in `assets/licenses/`. Open Credits and licenses → Licenses and notices to read them offline.
 

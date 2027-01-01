@@ -14,6 +14,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
@@ -82,21 +86,32 @@ private fun SourceManager(app: MobileApp, sources: List<PluginSource>, close: ()
         ) {}
         Box(Modifier.fillMaxWidth().weight(1f)) {
             LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(start = 16.dp, top = 8.dp, end = 16.dp, bottom = 96.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (filtered.isEmpty()) item {
                     Panel { Text(app.t("没有匹配的插件源", "No matching sources")) }
                 }
                 items(filtered, key = { it.key }) { source ->
-                    Panel {
-                        Text(source.url, style = MaterialTheme.typography.titleSmall)
+                    Panel(contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp)) {
                         val hasToken by produceState(false, source, action) {
                             value = withContext(Dispatchers.IO) { store.vault.exists(source) }
                         }
-                        PluginNote((if (source.builtin) app.t("默认源 · ", "Default · ") else "") + source.ref +
-                            if (hasToken) app.t(" · 已保存令牌", " · Token saved") else "")
-                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            if (source.github != null) TextButton({ current = source; action = "token" }) { Text(app.t("管理令牌", "Manage token")) }
-                            if (!source.builtin) TextButton({ current = source; action = "remove" }) { Text(app.t("移除", "Remove"), color = MaterialTheme.colorScheme.error) }
+                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Text(source.url, style = MaterialTheme.typography.bodyMedium)
+                            Text((if (source.builtin) app.t("默认源 · ", "Default · ") else "") + source.ref +
+                                if (hasToken) app.t(" · 已保存令牌", " · Token saved") else "",
+                                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
+                            FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                if (source.github != null) TextButton({ current = source; action = "token" },
+                                    contentPadding = PaddingValues(horizontal = 8.dp)) {
+                                    Text(app.t("管理令牌", "Manage token"), maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
+                                }
+                                if (!source.builtin) TextButton({ current = source; action = "remove" },
+                                    contentPadding = PaddingValues(horizontal = 8.dp)) {
+                                    Text(app.t("移除", "Remove"), color = MaterialTheme.colorScheme.error,
+                                        maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
+                                }
+                            }
                         }
                     }
                 }
@@ -199,24 +214,28 @@ private fun MarketEntry(app: MobileApp, catalog: PluginCatalog, module: MarketMo
         }
         Icon(glyph, null, Modifier.size(20.dp))
     }) {
-        Text(module.summary, style = MaterialTheme.typography.bodyMedium, maxLines = 3, overflow = TextOverflow.Ellipsis)
+        Text(module.summary, style = MaterialTheme.typography.bodyMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
         if (!compatible) Text(app.t("需要应用版本 ", "Requires app ") + module.appVersion + " · API " + module.json.getInt("api_version"), color = MaterialTheme.colorScheme.error)
         if (old != null) PluginNote(app.t("已安装 ", "Installed ") + old.manifest.version)
         FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp, androidx.compose.ui.Alignment.End)) {
-            TextButton({ details = true }) { Text(app.t("详情", "Details")) }
-            if (module.github == null) LiquidActionButton({ app.openUrl(module.repo.toString().removeSuffix(".git")) }) { Text(app.t("查看源码", "View source")) }
-            else LiquidActionButton(download, enabled = available && compatible && newer) {
-                if (compatible && newer && !downloading) {
-                    Icon(Icons.Rounded.Download, null, Modifier.size(18.dp))
-                    Spacer(Modifier.width(6.dp))
+            TextButton({ details = true }) { Text(app.t("详情", "Details"), maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis) }
+            if (module.github == null) LiquidActionButton({ app.openUrl(module.repo.toString().removeSuffix(".git")) }) {
+                Text(app.t("查看源码", "View source"), maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
+            }
+            else LiquidActionButton(download, Modifier.testTag("market-install-" + module.id),
+                enabled = available && compatible && newer) {
+                // Keep one content row so the glass button's own spacing does
+                // not add a second gap around the download icon.
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    if (compatible && newer && !downloading) Icon(Icons.Rounded.Download, null, Modifier.size(18.dp))
+                    Text(when {
+                        downloading -> app.t("下载中", "Downloading")
+                        !compatible -> app.t("不兼容", "Incompatible")
+                        !newer -> app.t("已安装", "Installed")
+                        old != null -> app.t("下载更新", "Download update")
+                        else -> app.t("下载", "Download")
+                    }, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
                 }
-                Text(when {
-                    downloading -> app.t("下载中", "Downloading")
-                    !compatible -> app.t("不兼容", "Incompatible")
-                    !newer -> app.t("已安装", "Installed")
-                    old != null -> app.t("下载更新", "Download update")
-                    else -> app.t("下载", "Download")
-                })
             }
         }
     }
@@ -255,6 +274,11 @@ internal fun MarketPage(app: MobileApp, loadCatalog: suspend (PluginSource) -> P
     var manage by rememberSaveable { mutableStateOf(false) }
     var selected by rememberSaveable { mutableStateOf("") }
     var query by rememberSaveable { mutableStateOf("") }
+    var searching by rememberSaveable { mutableStateOf(false) }
+    var sourceMenu by remember { mutableStateOf(false) }
+    val searchFocus = remember { FocusRequester() }
+    val focus = LocalFocusManager.current
+    fun closeSearch() { focus.clearFocus(); searching = false; query = "" }
     var download by remember { mutableStateOf<Job?>(null) }
     var downloading by remember { mutableStateOf("") }
     var progress by remember { mutableStateOf(0 to -1) }
@@ -288,6 +312,7 @@ internal fun MarketPage(app: MobileApp, loadCatalog: suspend (PluginSource) -> P
         SourceManager(app, sources, { manage = false }) { catalogs.clear(); refresh++ }
         return
     }
+    BackHandler(enabled = searching, onBack = ::closeSearch)
     val visible = sources.filter { selected.isEmpty() || selected == it.key }
     val entries = visible.mapNotNull { catalogs[it.key] }.flatMap { catalog ->
         catalog.modules.filter { item ->
@@ -295,9 +320,15 @@ internal fun MarketPage(app: MobileApp, loadCatalog: suspend (PluginSource) -> P
         }.map { catalog to it }
     }
     Column(Modifier.fillMaxSize()) {
-        PageHeader(app.t("插件市场", "Marketplace"), app.t("插件源 ", "Sources ") + sources.size + app.t(" · 插件 ", " · Plugins ") + entries.size, app::back) {
-            LiquidIconButton({ refresh++ }, enabled = !loading && !blocked) { Icon(Icons.Rounded.Refresh, app.t("刷新", "Refresh")) }
-            LiquidIconButton({ manage = true }, enabled = !blocked) { Icon(Icons.Rounded.Tune, app.t("管理插件源", "Manage sources")) }
+        SearchablePageHeader(app.t("插件市场", "Marketplace"),
+            app.t("插件源 ", "Sources ") + sources.size + app.t(" · 插件 ", " · Plugins ") + entries.size, app::back,
+            label = app.t("搜索插件、作者或标签", "Search plugins, authors or tags"), query = query, update = { query = it },
+            searching = searching, open = { searching = true }, close = ::closeSearch, focus = searchFocus,
+            searchAction = app.t("搜索插件", "Search plugins"),
+        ) { _ ->
+            LiquidIconButton({ manage = true }, Modifier.size(40.dp), enabled = !blocked) {
+                Icon(Icons.Rounded.Tune, app.t("管理插件源", "Manage sources"))
+            }
         }
         if (loading || installing) AppLinearProgressIndicator(Modifier.fillMaxWidth())
         if (downloading.isNotEmpty()) {
@@ -312,12 +343,39 @@ internal fun MarketPage(app: MobileApp, loadCatalog: suspend (PluginSource) -> P
         }
         LazyColumn(Modifier.fillMaxSize().imePadding(), contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             item {
-                PluginSearch(app, query, app.t("搜索插件、作者或标签", "Search plugins, authors or tags")) { query = it }
                 val all = app.t("全部来源", "All sources")
                 val options = listOf("" to all) + sources.map { it.key to (catalogs[it.key]?.name ?: it.url) }
-                ChoiceDropdown(app.t("筛选来源", "Filter by source"), options,
-                    options.firstOrNull { it.first == selected }, label = { it.second }, fallback = all,
-                    detail = { it.first }, hint = selected.takeIf { it.isNotEmpty() }) { selected = it.first }
+                val display = options.firstOrNull { it.first == selected }?.second ?: all
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically) {
+                    BoxWithConstraints(Modifier.weight(1f)) {
+                        val maxPillWidth = minOf(200.dp, maxWidth)
+                        Box {
+                            LiquidOutlinedButton({ sourceMenu = true }, Modifier.widthIn(max = maxPillWidth)
+                                .testTag("market-source-filter").semantics {
+                                    contentDescription = app.t("筛选来源", "Filter by source")
+                                    stateDescription = display
+                                }) {
+                                Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
+                                    Icon(Icons.Rounded.FilterList, null, Modifier.size(18.dp))
+                                    Text(display, Modifier.widthIn(max = (maxPillWidth - 74.dp).coerceAtLeast(0.dp))
+                                        .testTag("market-source-label"), style = MaterialTheme.typography.labelLarge,
+                                        maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
+                                    MenuArrow(sourceMenu)
+                                }
+                            }
+                            GlassDropdownMenu(sourceMenu, { sourceMenu = false }) {
+                                options.forEach { option ->
+                                    AppMenuItem({ Text(option.second, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis) },
+                                        { selected = option.first; sourceMenu = false }, selected = selected == option.first)
+                                }
+                            }
+                        }
+                    }
+                    LiquidIconButton({ refresh++ }, Modifier.size(40.dp), enabled = !loading && !blocked) {
+                        Icon(Icons.Rounded.Refresh, app.t("刷新", "Refresh"))
+                    }
+                }
             }
             for (source in visible) {
                 val catalog = catalogs[source.key]

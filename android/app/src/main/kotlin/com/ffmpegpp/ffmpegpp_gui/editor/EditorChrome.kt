@@ -13,7 +13,6 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalDensity
@@ -26,6 +25,10 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.*
 import kotlinx.coroutines.delay
 import kotlin.math.roundToInt
+
+internal const val EditorHeaderScale = .8660254f
+internal val EditorHeaderHorizontalInset = 12.dp * EditorHeaderScale
+internal val EditorHeaderVerticalInset = 8.dp * EditorHeaderScale
 
 internal class EditorChromeState {
     var top by mutableStateOf(true)
@@ -52,9 +55,9 @@ internal fun EditorControlPill(modifier: Modifier = Modifier, content: @Composab
 }
 
 @Composable
-internal fun EditorRoundAction(icon: ImageVector, label: String, size: Dp, click: () -> Unit) {
-    EditorControlPill(Modifier.size(size)) {
-        LiquidIconButton(click, Modifier.fillMaxSize()) { Icon(icon, label, Modifier.size(22.dp)) }
+internal fun EditorRoundAction(icon: NativePillIcon, label: String, size: Dp, click: () -> Unit) {
+    EditorControlPill(Modifier.size(size).testTag("editor-header-action-$label")) {
+        LiquidIconButton(click, Modifier.fillMaxSize()) { TablerPillIcon(icon, label, Modifier.size(22.dp * EditorHeaderScale)) }
     }
 }
 
@@ -69,10 +72,12 @@ internal fun EditorEdgeHandle(modifier: Modifier, edge: String, label: String, c
 }
 
 @Composable
-private fun editorDocumentTitleStyle() = MaterialTheme.typography.labelLarge.copy(fontSize = 14.sp, lineHeight = 16.sp)
+private fun editorDocumentTitleStyle() = MaterialTheme.typography.labelLarge.copy(
+    fontSize = 14.sp * EditorHeaderScale, lineHeight = 16.sp * EditorHeaderScale)
 
 @Composable
-private fun editorDocumentDetailsStyle() = MaterialTheme.typography.bodySmall.copy(fontSize = 11.sp, lineHeight = 14.sp)
+private fun editorDocumentDetailsStyle() = MaterialTheme.typography.bodySmall.copy(
+    fontSize = 11.sp * EditorHeaderScale, lineHeight = 14.sp * EditorHeaderScale)
 
 @Composable
 internal fun editorDocumentPillHeight(title: String, details: String): Dp {
@@ -80,7 +85,17 @@ internal fun editorDocumentPillHeight(title: String, details: String): Dp {
     // Fallback fonts can require more height than the requested lineHeight, especially for CJK.
     val titleHeight = measurer.measure(title, editorDocumentTitleStyle(), maxLines = 1, softWrap = false).size.height
     val detailsHeight = measurer.measure(details, editorDocumentDetailsStyle(), maxLines = 1, softWrap = false).size.height
-    return with(LocalDensity.current) { (titleHeight + detailsHeight).toDp() } + 16.dp
+    return with(LocalDensity.current) { (titleHeight + detailsHeight).toDp() } + EditorHeaderVerticalInset * 2
+}
+
+@Composable
+internal fun editorDocumentPillWidth(title: String, details: String, available: Dp): Dp {
+    val measurer = rememberTextMeasurer()
+    val titleWidth = measurer.measure(title, editorDocumentTitleStyle(), maxLines = 1, softWrap = false).size.width
+    val detailsWidth = measurer.measure(details, editorDocumentDetailsStyle(), maxLines = 1, softWrap = false).size.width
+    val contentWidth = with(LocalDensity.current) { maxOf(titleWidth, detailsWidth).toDp() } + EditorHeaderHorizontalInset * 2
+    return minOf(available.coerceAtLeast(0.dp),
+        contentWidth.coerceIn(112.dp * EditorHeaderScale, 260.dp * EditorHeaderScale))
 }
 
 @Composable
@@ -94,7 +109,8 @@ internal fun EditorDocumentPill(title: String, details: String, modifier: Modifi
     val direction = if (LocalLayoutDirection.current == LayoutDirection.Rtl) 1 else -1
     EditorControlPill(modifier.testTag("editor-document-pill")) {
         Column(Modifier.fillMaxSize().clickable(onClickLabel = LocalMobile.current.t("编辑配置名称", "Edit configuration name"), onClick = rename)
-            .padding(horizontal = 12.dp, vertical = 8.dp), verticalArrangement = Arrangement.Center) {
+            .padding(horizontal = EditorHeaderHorizontalInset, vertical = EditorHeaderVerticalInset),
+            verticalArrangement = Arrangement.Center) {
             BoxWithConstraints(Modifier.fillMaxWidth().clipToBounds()) {
                 val distance = (measured.size.width - constraints.maxWidth).coerceAtLeast(0).toFloat()
                 val offset = remember { Animatable(0f) }
