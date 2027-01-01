@@ -2,17 +2,27 @@ package com.ffmpegpp.ffmpegpp_gui
 
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.foundation.background
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import org.json.JSONObject
@@ -21,7 +31,8 @@ import org.json.JSONObject
 internal fun EditorChoiceRow(options: Map<String, String>, value: String, choose: (String) -> Unit) {
     Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         options.forEach { (id, label) ->
-            AppFilterChip(value == id, { choose(id) }, { Text(label) }, Modifier.heightIn(min = 48.dp))
+            AppFilterChip(value == id, { choose(id) }, { Text(label, maxLines = 1, softWrap = false) },
+                Modifier.wrapContentWidth().heightIn(min = 48.dp))
         }
     }
 }
@@ -44,7 +55,7 @@ internal fun EditorToolbox(s: EditorSession, compact: Boolean = false) {
     val recent = settings.optJSONArray("recentNodeTypes").editorStrings()
     val favorites = settings.optJSONArray("favoriteNodeTypes").editorStrings()
     val counts = settings.optJSONObject("nodeUsageCount")
-    var usage by remember { mutableStateOf(settings.optString("editorSort") == "usage") }
+    val usage = settings.optString("editorSort") == "usage"
     val groups = linkedMapOf(
         "all" to s.t("全部", "All"), "favorite" to s.t("收藏", "Favorites"), "recent" to s.t("最近", "Recent"),
         "generic" to s.t("通用", "General"), "control" to s.t("控制与逻辑", "Control & logic"),
@@ -71,7 +82,9 @@ internal fun EditorToolbox(s: EditorSession, compact: Boolean = false) {
         }
     }
     var insert by remember { mutableStateOf(wire != null) }
-    val listLayout = settings.optString("nodeEditorElementLayout") == "list"
+    val layout = settings.optString("nodeEditorElementLayout").takeIf { it in listOf("list", "compact") } ?: "double"
+    val listLayout = layout == "list"
+    val dense = layout == "compact"
     val list = rememberLazyListState()
     LaunchedEffect(query, group, usage) { list.scrollToItem(0) }
     LazyColumn(state = list, contentPadding = PaddingValues(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -79,19 +92,16 @@ internal fun EditorToolbox(s: EditorSession, compact: Boolean = false) {
             Panel(contentPadding = PaddingValues(if (compact) 8.dp else 16.dp)) {
                 Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
                     Box(Modifier.weight(1f)) { Search(s, query) { query = it } }
-                    if (compact) LiquidIconButton({ filters = !filters }, tonal = filters) {
-                        Icon(Icons.Default.Tune, s.t("排序与插入选项", "Sort and insertion options"))
+                    if (compact && wire != null) LiquidIconButton({ filters = !filters }, tonal = filters) {
+                        Icon(Icons.Default.Tune, s.t("插入选项", "Insertion options"))
                     }
                 }
                 if (s.clipboard != null && s.insertAt != null) {
                     TextButton({ s.paste(s.insertAt); s.panel = null }) { Text(s.t("粘贴到此处", "Paste here")) }
                 }
                 EditorChoiceRow(groups, group) { group = it }
+                EditorToolboxLayout(s, layout, usage)
                 if (!compact || filters) {
-                    ToggleRow(s.t("按使用次数排序", "Sort by frequency"), usage) {
-                        usage = it
-                        s.app.put("editorSort", if (it) "usage" else "name")
-                    }
                     if (wire != null) ToggleRow(s.t("插入数据连线", "Insert into media wire"), insert,
                         s.endpoint(wire.editorFrom) + " → " + s.endpoint(wire.editorTo)) { insert = it }
                 }
@@ -104,9 +114,10 @@ internal fun EditorToolbox(s: EditorSession, compact: Boolean = false) {
                     val favorite = entry.key in favorites
                     val add = { s.add(entry, if (insert && entry.category != "control") wire else null) }
                     val star: @Composable () -> Unit = {
-                        LiquidIconButton({ s.favorite(entry.key) }) {
+                        LiquidIconButton({ s.favorite(entry.key) }, if (dense) Modifier.size(36.dp) else Modifier.size(48.dp)) {
                             Icon(if (favorite) Icons.Default.Star else Icons.Default.StarBorder,
                                 if (favorite) s.t("取消收藏", "Unfavorite") else s.t("收藏", "Favorite"),
+                                modifier = if (dense) Modifier.size(18.dp) else Modifier.size(24.dp),
                                 tint = if (favorite) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                     }
@@ -114,13 +125,55 @@ internal fun EditorToolbox(s: EditorSession, compact: Boolean = false) {
                     else AppSurface(onClick = add, modifier = Modifier.weight(1f), shape = MaterialTheme.shapes.medium,
                         color = MaterialTheme.colorScheme.surfaceContainerHigh) {
                         Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
-                            Text(s.t(entry.zh, entry.en), Modifier.weight(1f).padding(start = 12.dp, top = 10.dp, bottom = 10.dp),
-                                style = MaterialTheme.typography.labelLarge)
+                            Text(s.t(entry.zh, entry.en), Modifier.weight(1f).padding(start = if (dense) 8.dp else 12.dp,
+                                top = if (dense) 6.dp else 10.dp, bottom = if (dense) 6.dp else 10.dp),
+                                style = if (dense) MaterialTheme.typography.labelMedium else MaterialTheme.typography.labelLarge)
                             star()
                         }
                     }
                 }
                 if (!listLayout && row.size == 1) Spacer(Modifier.weight(1f))
+            }
+        }
+    }
+}
+
+@Composable
+private fun EditorToolboxLayout(s: EditorSession, layout: String, usage: Boolean) {
+    var sortMenu by remember { mutableStateOf(false) }
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        AppSurface(shape = CircleShape, color = MaterialTheme.colorScheme.surfaceContainerHigh) {
+            Row(Modifier.selectableGroup().padding(3.dp)) {
+                listOf(
+                    Triple("list", Icons.Default.ViewAgenda, s.t("单列布局", "Single column layout")),
+                    Triple("double", Icons.Default.GridView, s.t("双列布局", "Two column layout")),
+                    Triple("compact", Icons.Default.ViewCompact, s.t("紧凑布局", "Compact layout")),
+                ).forEach { (value, icon, label) ->
+                    val selected = layout == value
+                    Box(Modifier.size(36.dp).clip(CircleShape)
+                        .background(if (selected) MaterialTheme.colorScheme.primaryContainer else androidx.compose.ui.graphics.Color.Transparent)
+                        .selectable(selected, role = Role.RadioButton) { s.app.put("nodeEditorElementLayout", value) }
+                        .semantics { contentDescription = label }, contentAlignment = Alignment.Center) {
+                        Icon(icon, null, Modifier.size(18.dp), tint = if (selected) MaterialTheme.colorScheme.onPrimaryContainer
+                            else MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+            }
+        }
+        Spacer(Modifier.weight(1f))
+        Box {
+            LiquidIconButton({ sortMenu = true }, Modifier.size(40.dp).semantics {
+                stateDescription = if (usage) s.t("按使用次数排序", "Sort by frequency") else s.t("按名称排序", "Sort by name")
+            }) { Icon(Icons.Default.Sort, s.t("排序", "Sort"), Modifier.size(20.dp)) }
+            GlassDropdownMenu(sortMenu, { sortMenu = false }) {
+                listOf(false to s.t("按名称排序", "Sort by name"), true to s.t("按使用次数排序", "Sort by frequency"))
+                    .forEach { (frequency, label) ->
+                        AppMenuItem({ Text(label) }, {
+                            s.app.put("editorSort", if (frequency) "usage" else "name")
+                            sortMenu = false
+                        }, selected = usage == frequency)
+                    }
             }
         }
     }

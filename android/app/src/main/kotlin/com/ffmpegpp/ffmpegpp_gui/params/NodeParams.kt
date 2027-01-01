@@ -13,7 +13,7 @@ import org.json.JSONObject
 
 /** Hosted in the editor's scrollable Panel. The owner supplies a node-id key for local input state. */
 @Composable
-fun NodeParams(app: MobileApp, type: String, params: JSONObject, onChange: (JSONObject) -> Unit) {
+fun NodeParams(app: MobileApp, type: String, params: JSONObject, includeNodeAppearance: Boolean = true, onChange: (JSONObject) -> Unit) {
     val item = app.active
     val info = item?.info
     val branch = paramEditor(type, params)
@@ -47,8 +47,10 @@ fun NodeParams(app: MobileApp, type: String, params: JSONObject, onChange: (JSON
                             }
                         }
                     }
-                    HorizontalDivider()
-                    CustomFields()
+                    if (includeNodeAppearance) {
+                        HorizontalDivider()
+                        CustomFields()
+                    }
                 }
             }
             if (branch !in listOf(null, "start", "videoReverse", "audioReverse")) {

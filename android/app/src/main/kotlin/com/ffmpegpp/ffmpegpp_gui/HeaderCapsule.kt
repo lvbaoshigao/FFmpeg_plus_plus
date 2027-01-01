@@ -8,6 +8,7 @@ import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -90,7 +91,7 @@ internal fun HeaderCapsule(
                 }
             }
         })
-        CompositionLocalProvider(LocalHeaderAction provides true) {
+        CompositionLocalProvider(LocalHeaderAction provides true, LocalContentColor provides colors.onSurface) {
             Row(verticalAlignment = Alignment.CenterVertically, content = actions)
         }
     }

@@ -9,10 +9,8 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.runtime.*
-import androidx.compose.ui.graphics.luminance
 import androidx.compose.material3.MaterialTheme
 import androidx.core.content.IntentCompat
-import androidx.core.view.WindowCompat
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
@@ -25,13 +23,10 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         setContent {
             MobileTheme(app) {
-                val light = MaterialTheme.colorScheme.background.luminance() > .5f
+                val background = MaterialTheme.colorScheme.background
                 val highRate = app.settings.optBoolean("highRefreshRate", true)
-                LaunchedEffect(light, highRate) {
-                    WindowCompat.getInsetsController(window, window.decorView).apply {
-                        isAppearanceLightStatusBars = light
-                        isAppearanceLightNavigationBars = light
-                    }
+                LaunchedEffect(background) { window.applyMobileWindowTheme(background) }
+                LaunchedEffect(highRate) {
                     @Suppress("DEPRECATION")
                     val display = if (Build.VERSION.SDK_INT >= 30) display else windowManager.defaultDisplay
                     val mode = display?.mode

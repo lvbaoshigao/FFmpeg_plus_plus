@@ -8,8 +8,6 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.text.KeyboardActions
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ReceiptLong
 import androidx.compose.material.icons.automirrored.rounded.ViewSidebar
@@ -20,16 +18,17 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -40,8 +39,10 @@ import java.io.File
 fun SettingsPage(app: MobileApp) {
     var selected by rememberSaveable { mutableStateOf("") }
     var search by rememberSaveable { mutableStateOf("") }
+    var searching by rememberSaveable { mutableStateOf(false) }
     val page = settingDestinations.find { it.id == selected }
     val focus = LocalFocusManager.current
+    val searchFocus = remember { FocusRequester() }
     val list = rememberLazyListState()
     val results = rememberLazyListState()
     val query = remember(search) { SettingsQuery(search) }
@@ -50,9 +51,14 @@ fun SettingsPage(app: MobileApp) {
     val matches = remember(query, catalog) {
         filterSettingItems(query, catalog).groupBy { it.section }.values.flatten()
     }
+    fun closeSearch() {
+        focus.clearFocus()
+        searching = false
+        search = ""
+    }
     fun back() {
         focus.clearFocus()
-        if (selected.isNotBlank()) selected = "" else search = ""
+        if (selected.isNotBlank()) selected = "" else closeSearch()
     }
     fun open(id: String) {
         focus.clearFocus()
@@ -62,49 +68,45 @@ fun SettingsPage(app: MobileApp) {
             else -> selected = id
         }
     }
-    BackHandler(enabled = page != null || search.isNotEmpty(), onBack = ::back)
+    BackHandler(enabled = page != null || searching || search.isNotEmpty(), onBack = ::back)
     val glass = LocalStyle.current == Appearance.Glass
-    val margin = if (glass) 12.dp else 16.dp
+    val margin = 12.dp
     Column(Modifier.fillMaxSize().imePadding(), horizontalAlignment = Alignment.CenterHorizontally) {
         if (page != null) {
             PageHeader(app.t(page.zh, page.en), onBack = ::back)
+            if (page.id == "about") AboutBrand(app)
             key(page.id) {
                 LazyColumn(Modifier.widthIn(max = 760.dp).fillMaxWidth().weight(1f),
-                    contentPadding = workspaceListPadding(horizontal = margin, top = if (glass) 6.dp else margin, bottom = margin)) {
+                    contentPadding = workspaceListPadding(horizontal = margin, top = 6.dp, bottom = margin)) {
                     item(page.id) {
-                        Column(verticalArrangement = Arrangement.spacedBy(if (glass) 8.dp else 12.dp)) { SettingsDetail(app, page.id) }
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) { SettingsDetail(app, page.id) }
                     }
                 }
             }
         } else {
-            PageHeader(app.t("设置", "Settings"))
+            SearchablePageHeader(app.t("设置", "Settings"), subtitle = null,
+                label = app.t("搜索设置", "Search settings"), query = search, update = { value ->
+                    search = value.take(128)
+                    results.requestScrollToItem(0)
+                }, searching = searching, open = { searching = true }, close = ::closeSearch, focus = searchFocus,
+                fieldWidth = 760.dp, fieldInset = margin,
+            ) {}
             val colors = MaterialTheme.colorScheme
-            val groupPadding = if (glass) PaddingValues(horizontal = 14.dp, vertical = 6.dp) else PaddingValues(16.dp)
-            AppTextField(search, { value ->
-                search = value.take(128)
-                results.requestScrollToItem(0)
-            }, modifier = Modifier.widthIn(max = 800.dp).fillMaxWidth().padding(horizontal = margin),
-                shape = MaterialTheme.shapes.medium, singleLine = true,
-                label = { Text(app.t("搜索设置", "Search settings")) },
-                leadingIcon = { Icon(Icons.Rounded.Search, null) },
-                trailingIcon = { if (search.isNotEmpty()) LiquidIconButton(onClick = { search = "" }) {
-                    Icon(Icons.Rounded.Close, app.t("清除搜索", "Clear search"))
-                } }, keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                keyboardActions = KeyboardActions(onSearch = { focus.clearFocus() }))
-            if (!glass) Spacer(Modifier.height(8.dp))
-            LazyColumn(Modifier.widthIn(max = 800.dp).fillMaxWidth().weight(1f),
-                state = if (query.empty) list else results, contentPadding = workspaceListPadding(horizontal = margin),
-                verticalArrangement = Arrangement.spacedBy(16.dp)) {
+            val groupPadding = PaddingValues(horizontal = 14.dp, vertical = 4.dp)
+            LazyColumn(Modifier.widthIn(max = 760.dp).fillMaxWidth().weight(1f),
+                state = if (query.empty) list else results,
+                contentPadding = workspaceListPadding(horizontal = margin, top = 6.dp, bottom = margin),
+                verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 if (query.empty) {
                     items(SettingsGroup.entries, key = { it.name }) { group ->
-                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                             Text(app.t(group.zh, group.en), Modifier.padding(horizontal = 8.dp).semantics { heading() },
                                 color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.titleSmall)
                             Panel(contentPadding = groupPadding) {
-                                Column(verticalArrangement = Arrangement.spacedBy(if (glass) 0.dp else 8.dp)) {
+                                Column {
                                     settingDestinations.filter { it.group == group }.forEachIndexed { index, entry ->
                                         if (index != 0) HorizontalDivider(
-                                            modifier = if (glass) Modifier.padding(start = 44.dp) else Modifier,
+                                            modifier = Modifier.padding(start = 44.dp),
                                             color = colors.outlineVariant.copy(alpha = if (glass) .65f else .48f),
                                         )
                                         DestinationRow(app, entry, query, null) { open(entry.id) }
@@ -167,7 +169,7 @@ private fun DestinationRow(app: MobileApp, entry: SettingDestination, query: Set
         if (match != null) for (range in query.highlights(text)) addStyle(mark, range.first, range.last + 1)
     }
     val glass = LocalStyle.current == Appearance.Glass
-    Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).settingAction(open).padding(vertical = 6.dp),
+    Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).settingAction(open).padding(vertical = 4.dp),
         horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
         if (glass) {
             Box(Modifier.size(32.dp).background(colors.primary.copy(alpha = .10f), MaterialTheme.shapes.small),
@@ -175,7 +177,7 @@ private fun DestinationRow(app: MobileApp, entry: SettingDestination, query: Set
                 Icon(icon, null, Modifier.size(19.dp), tint = colors.primary)
             }
         } else Icon(icon, null, tint = colors.primary)
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(if (glass) 1.dp else 4.dp)) {
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
             if (match != null) Text(highlight(app.t(entry.group.zh, entry.group.en)),
                 style = MaterialTheme.typography.labelMedium, color = colors.primary)
             Text(highlight(app.t(entry.zh, entry.en)), style = MaterialTheme.typography.bodyLarge)
@@ -203,10 +205,8 @@ private fun DestinationRow(app: MobileApp, entry: SettingDestination, query: Set
 private fun SettingsDetail(app: MobileApp, id: String) {
     when (id) {
         "language" -> Panel {
-            if (app.settings.optBoolean("pluginsEnabled")) PluginAppearanceRows(app) else {
-                ChoiceSetting(app, "language", app.t("界面语言", "Interface language"), "zh", listOf(
-                    "system" to app.t("跟随系统", "Follow system"), "zh" to "简体中文", "en" to "English"))
-            }
+            ChoiceSetting(app, "language", app.t("界面语言", "Interface language"), "zh", listOf(
+                "system" to app.t("跟随系统", "Follow system"), "zh" to "简体中文", "en" to "English"))
         }
         "theme" -> ThemeSettings(app)
         "icon_packs" -> Panel {
@@ -339,20 +339,24 @@ private fun UpdateSettings(app: MobileApp) {
 }
 
 @Composable
-private fun AboutSettings(app: MobileApp) {
-    var sponsor by rememberSaveable { mutableStateOf(false) }
+private fun AboutBrand(app: MobileApp) {
     val icon by produceState<ImageBitmap?>(null, app) {
         value = withContext(Dispatchers.IO) { runCatching {
             app.context.assets.open("about/app-icon.png").use { BitmapFactory.decodeStream(it)?.asImageBitmap() }
         }.getOrNull() }
     }
+    Column(Modifier.widthIn(max = 760.dp).fillMaxWidth().testTag("about-brand").padding(12.dp),
+        horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        icon?.let { Image(it, null, Modifier.size(76.dp).clip(MaterialTheme.shapes.medium)) }
+        Text("FFmpeg++", style = MaterialTheme.typography.headlineSmall, color = MaterialTheme.colorScheme.primary)
+        Text(BuildConfig.VERSION_NAME + " (" + BuildConfig.VERSION_CODE + ")")
+    }
+}
+
+@Composable
+private fun AboutSettings(app: MobileApp) {
+    var sponsor by rememberSaveable { mutableStateOf(false) }
     Panel {
-        Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            icon?.let { Image(it, null, Modifier.size(76.dp).clip(MaterialTheme.shapes.medium)) }
-            Text("FFmpeg++", style = MaterialTheme.typography.headlineSmall, color = MaterialTheme.colorScheme.primary)
-            Text(BuildConfig.VERSION_NAME + " (" + BuildConfig.VERSION_CODE + ")")
-        }
         SettingRow(app.t("检查更新", "Check for updates"), onClick = { checkUpdates(app, false) }) {
             Icon(Icons.Rounded.SystemUpdate, null)
         }

@@ -122,7 +122,7 @@ class WorkspaceTest {
         compose.onNodeWithContentDescription("设置").performClick()
         compose.waitForIdle()
         compose.onNodeWithContentDescription("设置").assertIsSelected()
-        compose.onNodeWithText("搜索设置").assertExists()
+        compose.onNodeWithContentDescription("搜索设置").assertExists()
         compose.runOnUiThread { assertEquals("settings", app.route) }
     }
 
@@ -876,7 +876,7 @@ class WorkspaceTest {
         scroll(true)
         dock.assertDoesNotExist()
         // Hiding the overlay must not remove or reflow the page content beneath it.
-        compose.onNodeWithText("搜索设置").assertExists()
+        compose.onNodeWithContentDescription("搜索设置").assertExists()
         assertEquals(viewport, list.fetchSemanticsNode().boundsInRoot)
         scroll(false)
         dock.assertIsSelected()

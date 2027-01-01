@@ -149,6 +149,8 @@ internal class EditorGraph private constructor(private val root: JSONObject) {
 
     fun copy() = read(document())
 
+    fun renameDocument(name: String) { root.put("name", name) }
+
     companion object {
         fun read(document: JSONObject) = EditorGraph(document.cloneRecord())
 

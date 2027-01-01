@@ -2,9 +2,11 @@ package com.ffmpegpp.ffmpegpp_gui
 
 import android.app.DatePickerDialog
 import android.app.TimePickerDialog
+import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -13,6 +15,7 @@ import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
@@ -34,20 +37,32 @@ internal fun EditorProperties(s: EditorSession) {
             node != null -> key(node.editorId) {
                 Panel {
                     Text(s.title(node), style = MaterialTheme.typography.titleMedium)
-                    Text(node.editorKey, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    TextFieldRow(s.t("自定义名称（可选）", "Custom name (optional)"), node.editorParams.optString("node_name")) { name ->
+                        s.edit { node(node.editorId)?.let { it.put("params", it.editorParams.put("node_name", name)) } }
+                    }
+                }
+                Panel {
+                    Text(s.t("节点参数", "Node parameters"), style = MaterialTheme.typography.titleMedium)
                     when {
                         node.editorGate.isNotEmpty() -> GateProperties(s, node)
                         node.editorKey !in s.catalog.byKey -> {
                             Text(s.t("当前版本没有此节点定义，原始数据已保留。", "Definition unavailable. Original data is preserved."))
                             EditorJson(node)
                         }
-                        else -> NodeParams(s.app, node.editorType, node.editorParams) { next ->
+                        else -> NodeParams(s.app, node.editorType, node.editorParams, includeNodeAppearance = false) { next ->
                             s.edit { node(node.editorId)?.put("params", JSONObject(next.toString())) }
                         }
                     }
                 }
                 Panel {
-                    Text(s.t("端口与连线", "Ports and connections"), style = MaterialTheme.typography.titleMedium)
+                    Text(s.t("节点属性", "Node attributes"), style = MaterialTheme.typography.titleMedium)
+                    val entry = s.catalog.byKey[node.editorKey]
+                    SettingRow(s.t("节点名称", "Node name"), entry?.let { s.t(it.zh, it.en) } ?: node.editorKey)
+                    SettingRow(s.t("节点类型", "Node type"), node.editorKey)
+                    SettingRow(s.t("节点 ID", "Node ID"), node.editorId)
+                    NodeColorProperties(s, node)
+                    HorizontalDivider()
+                    Text(s.t("端口与连线", "Ports and connections"), style = MaterialTheme.typography.titleSmall)
                     EditorPort.entries.filter { s.ports.canUse(node, it) }.forEach { port ->
                         SettingRow(s.portTitle(port), null, {
                             s.pending = WireEnd(node.editorId, port)
@@ -63,8 +78,10 @@ internal fun EditorProperties(s: EditorSession) {
                             }
                         }
                     }
+                    HorizontalDivider()
+                    MoveButtons(s, setOf(node.editorId))
+                    DeleteSelectionButton(s)
                 }
-                Panel { MoveButtons(s, setOf(node.editorId)) }
             }
             block != null -> key(block.editorId) {
                 Panel { BlockProperties(s, block) }
@@ -78,13 +95,35 @@ internal fun EditorProperties(s: EditorSession) {
                 EditorJson(edge)
             }
         }
-        LiquidOutlinedButton({ s.panel = EditorPanel.Delete }, Modifier.fillMaxWidth()) {
-            Text(when {
-                edge != null -> s.t("断开连线", "Disconnect")
-                block != null -> s.t("解散逻辑块", "Ungroup block")
-                else -> s.t("删除节点", "Delete node")
-            }, color = MaterialTheme.colorScheme.error)
+        if (node == null) DeleteSelectionButton(s)
+    }
+}
+
+@Composable
+private fun NodeColorProperties(s: EditorSession, node: JSONObject) {
+    Text(s.t("节点颜色", "Node color"), style = MaterialTheme.typography.titleSmall)
+    val params = node.editorParams
+    val palette = listOf(null to s.t("默认", "Default"), 0xFFEF4444L to s.t("红", "Red"),
+        0xFF3B82F6L to s.t("蓝", "Blue"), 0xFF10B981L to s.t("绿", "Green"),
+        0xFFF59E0BL to s.t("橙", "Orange"), 0xFF8B5CF6L to s.t("紫", "Purple"))
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        palette.forEach { (argb, label) ->
+            AppFilterChip(if (argb == null) params.isNull("node_color") else params.optLong("node_color") == argb, {
+                s.edit { node(node.editorId)?.let { it.put("params", it.editorParams.put("node_color", argb)) } }
+            }, { Text(label) }, Modifier.heightIn(min = 48.dp),
+                leadingIcon = if (argb != null) ({ Box(Modifier.size(16.dp).background(Color(argb), CircleShape)) }) else null)
         }
+    }
+}
+
+@Composable
+private fun DeleteSelectionButton(s: EditorSession) {
+    LiquidOutlinedButton({ s.panel = EditorPanel.Delete }, Modifier.fillMaxWidth()) {
+        Text(when {
+            s.edge != null -> s.t("断开连线", "Disconnect")
+            s.block != null -> s.t("解散逻辑块", "Ungroup block")
+            else -> s.t("删除节点", "Delete node")
+        }, color = MaterialTheme.colorScheme.error)
     }
 }
 

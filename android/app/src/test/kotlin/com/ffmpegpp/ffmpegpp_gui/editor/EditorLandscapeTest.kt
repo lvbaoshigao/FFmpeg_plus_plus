@@ -62,7 +62,7 @@ class EditorLandscapeTest {
             check(view.width > view.height)
             Bitmap.createBitmap(view.width, view.height, Bitmap.Config.ARGB_8888).also { view.draw(Canvas(it)) }
         }
-        val out = File("build/reports/ui", "editor-landscape-$name.png")
+        val out = File(System.getenv("FFMPEGPP_UI_CAPTURE_DIR") ?: "build/reports/ui", "kotlin-editor-landscape-$name.png")
         out.parentFile!!.mkdirs()
         out.outputStream().use { check(image.compress(Bitmap.CompressFormat.PNG, 100, it)) }
         image.recycle()
@@ -93,6 +93,7 @@ class EditorLandscapeTest {
         assertTrue((moved.first() - initial.first() - offset).getDistance() < .1f)
         assertEquals(initial.last(), moved.last())
         capture("lines")
+        compose.onNodeWithTag("editor-reveal-bottom").assertIsDisplayed().performClick()
         button("撤销").performClick()
         assertEquals(initial, positions())
         compose.runOnIdle {
@@ -121,7 +122,7 @@ class EditorLandscapeTest {
         val app = launch("material")
         val full = canvas()
         assertTrue(full.height > view.height * .60f)
-        button("添加节点").performClick()
+        compose.onAllNodesWithContentDescription("添加节点").onLast().assertIsDisplayed().performClick()
         val reduced = canvas()
         assertTrue(reduced.width < full.width && reduced.width >= full.width * .4f)
         val search = compose.onNode(hasSetTextAction()).assertIsDisplayed()
@@ -129,7 +130,7 @@ class EditorLandscapeTest {
         capture("tools")
         search.performTextInput("截取")
         compose.onNodeWithText("片段截取").performScrollTo().performClick()
-        button("属性").performClick()
+        compose.onAllNodesWithContentDescription("属性").onLast().assertIsDisplayed().performClick()
         compose.onNodeWithText("属性").assertIsDisplayed()
         compose.onNode(hasText("终点") and hasSetTextAction()).performTextReplacement("10")
         compose.onNodeWithText("终点须晚于起点。").assertDoesNotExist()

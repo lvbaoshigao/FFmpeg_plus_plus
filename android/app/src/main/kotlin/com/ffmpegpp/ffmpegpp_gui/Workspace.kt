@@ -1,6 +1,7 @@
 package com.ffmpegpp.ffmpegpp_gui
 
 import android.os.Build
+import androidx.activity.BackEventCompat
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.PredictiveBackHandler
 import androidx.compose.animation.AnimatedContent
@@ -12,6 +13,7 @@ import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.*
@@ -54,6 +56,9 @@ import com.kyant.backdrop.backdrops.LayerBackdrop
 import com.kyant.backdrop.backdrops.layerBackdrop
 import com.kyant.backdrop.backdrops.rememberLayerBackdrop
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
 
 internal data class WorkspacePageState(val route: String, val itemId: String) {
     val saveableKey: String get() = if (route in mainPages) route else "$route/$itemId"
@@ -71,6 +76,86 @@ internal fun predictiveBackProgressForPage(
     page: WorkspacePageState,
     progress: Float,
 ): Float = if (outgoingPage?.saveableKey == page.saveableKey) progress.coerceIn(0f, 1f) else 0f
+
+// Read gesture progress while updating the render layer. Reading it in the page
+// composition would rebuild the page body for every predictive-back event.
+internal fun Modifier.workspaceBackTransform(
+    page: WorkspacePageState,
+    outgoingPage: () -> WorkspacePageState?,
+    progress: () -> Float,
+    fromRight: () -> Boolean,
+): Modifier = graphicsLayer {
+    // The incoming page does not subscribe to progress from the outgoing page.
+    val amount = if (outgoingPage()?.saveableKey == page.saveableKey) progress().coerceIn(0f, 1f) else 0f
+    scaleX = 1f - .05f * amount
+    scaleY = scaleX
+    translationX = size.width * .12f * amount * if (fromRight()) -1f else 1f
+}
+
+// Gesture cancellation cancels PredictiveBackHandler's coroutine too. Run the
+// return animation in the composition scope so it can finish, and let a new
+// gesture take over immediately without an old animation resetting its state.
+internal class WorkspaceBackMotion(private val scope: CoroutineScope) {
+    var outgoingPage by mutableStateOf<WorkspacePageState?>(null)
+        private set
+    var progress by mutableFloatStateOf(0f)
+        private set
+    var committed by mutableStateOf(false)
+        private set
+    var swipeEdge by mutableStateOf<Int?>(null)
+        private set
+    private var returnAnimation: Job? = null
+    private var generation = 0
+
+    fun begin(page: WorkspacePageState, edge: Int?) {
+        generation++
+        returnAnimation?.cancel()
+        returnAnimation = null
+        outgoingPage = page
+        progress = 0f
+        swipeEdge = edge
+        committed = false
+    }
+
+    fun updateProgress(amount: Float, motionDisabled: Boolean) {
+        progress = if (motionDisabled) 0f else amount.coerceIn(0f, 1f)
+    }
+
+    fun commit() {
+        committed = true
+    }
+
+    fun cancel(motionDisabled: Boolean) {
+        committed = false
+        val currentGeneration = ++generation
+        returnAnimation?.cancel()
+        if (outgoingPage == null || motionDisabled || progress == 0f) {
+            reset()
+            return
+        }
+        returnAnimation = scope.launch {
+            animate(progress, 0f, animationSpec = tween(180)) { value, _ ->
+                if (generation == currentGeneration) progress = value
+            }
+            if (generation == currentGeneration) reset()
+        }
+    }
+
+    fun clearAfterExit(page: WorkspacePageState) {
+        if (committed && outgoingPage?.saveableKey == page.saveableKey) reset()
+    }
+
+    private fun reset() {
+        outgoingPage = null
+        progress = 0f
+        committed = false
+        swipeEdge = null
+    }
+}
+
+@Composable
+internal fun rememberDockMounted(visibility: State<Float>): State<Boolean> =
+    remember(visibility) { derivedStateOf { visibility.value > 0f } }
 
 @Composable
 internal fun rememberWorkspaceSource(capabilities: BackdropCapabilities): GlassSource {
@@ -111,10 +196,8 @@ internal fun Workspace(app: MobileApp, hardwareAccelerated: Boolean = LocalView.
     val motionDisabled = LocalMotionDisabled.current
     val view = LocalView.current
     val menuHost = remember(view) { FloatingMenuHost(view) }
-    var backProgress by remember { mutableFloatStateOf(0f) }
-    var predictiveBackCommitted by remember { mutableStateOf(false) }
-    // Hold the gesture transform on this saveable identity until its AnimatedContent exit disposes.
-    var predictiveBackOutgoingPage by remember { mutableStateOf<WorkspacePageState?>(null) }
+    val motionScope = rememberCoroutineScope()
+    val backMotion = remember(motionScope) { WorkspaceBackMotion(motionScope) }
     val predictive = settings.optBoolean("predictiveBack", true)
     BackHandler(enabled = app.route != "project" && !predictive) { app.back() }
     PredictiveBackHandler(enabled = predictiveBackEnabled(app.route, predictive)) { events ->
@@ -124,13 +207,15 @@ internal fun Workspace(app: MobileApp, hardwareAccelerated: Boolean = LocalView.
             events.collect { event ->
                 if (gesturePage == null) {
                     gesturePage = WorkspacePageState(app.route, if (app.route in mainPages) "" else app.activeId)
-                    predictiveBackOutgoingPage = gesturePage
+                    backMotion.begin(checkNotNull(gesturePage), event.swipeEdge)
                 }
-                backProgress = if (motionDisabled) 0f else event.progress.coerceIn(0f, 1f)
+                backMotion.updateProgress(event.progress, motionDisabled)
             }
             if (app.route != "project") {
-                predictiveBackOutgoingPage = gesturePage ?: WorkspacePageState(app.route, if (app.route in mainPages) "" else app.activeId)
-                predictiveBackCommitted = true
+                if (gesturePage == null) {
+                    backMotion.begin(WorkspacePageState(app.route, if (app.route in mainPages) "" else app.activeId), null)
+                }
+                backMotion.commit()
                 app.back()
                 completed = true
             }
@@ -138,9 +223,7 @@ internal fun Workspace(app: MobileApp, hardwareAccelerated: Boolean = LocalView.
             // Cancellation leaves both route and its saveable state untouched.
         } finally {
             if (!completed) {
-                predictiveBackCommitted = false
-                predictiveBackOutgoingPage = null
-                backProgress = 0f
+                backMotion.cancel(motionDisabled)
             }
         }
     }
@@ -191,8 +274,11 @@ internal fun Workspace(app: MobileApp, hardwareAccelerated: Boolean = LocalView.
                     }
                 }
             }
-            val dockVisible by animateFloatAsState(if (hidden) 0f else 1f,
+            val dockVisible = animateFloatAsState(if (hidden) 0f else 1f,
                 if (motionDisabled) snap() else tween(180), label = "dock visibility")
+            // Only reaching or leaving the hidden endpoint changes composition.
+            // Individual animation frames are consumed by the offset lambdas.
+            val dockMounted by rememberDockMounted(dockVisible)
             val safe = WindowInsets.safeDrawing
             val floating = main && !rail
             val pageInsets = if (floating) safe.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Top)
@@ -218,7 +304,11 @@ internal fun Workspace(app: MobileApp, hardwareAccelerated: Boolean = LocalView.
                         else {
                             val fromBack = app.lastNavigationWasBack
                             val rtl = direction == LayoutDirection.Rtl
-                            val enterSign = if (fromBack) { if (rtl) 1 else -1 } else { if (rtl) -1 else 1 }
+                            val gestureEdge = backMotion.swipeEdge.takeIf {
+                                backMotion.committed && backMotion.outgoingPage?.saveableKey == initialState.saveableKey
+                            }
+                            val backFromRight = gestureEdge?.let { it == BackEventCompat.EDGE_RIGHT } ?: rtl
+                            val enterSign = if (fromBack) { if (backFromRight) 1 else -1 } else { if (rtl) -1 else 1 }
                             (slideInHorizontally(tween(200)) { it / 8 * enterSign } + fadeIn(tween(180))) togetherWith
                                 (slideOutHorizontally(tween(200)) { -it / 8 * enterSign } + fadeOut(tween(140)))
                         }
@@ -229,27 +319,19 @@ internal fun Workspace(app: MobileApp, hardwareAccelerated: Boolean = LocalView.
                     DisposableEffect(page.saveableKey) {
                         onDispose {
                             if (page.route !in mainPages) holder.removeState(page.saveableKey)
-                            if (predictiveBackCommitted && predictiveBackOutgoingPage?.saveableKey == page.saveableKey) {
-                                predictiveBackCommitted = false
-                                predictiveBackOutgoingPage = null
-                                backProgress = 0f
-                            }
+                            backMotion.clearAfterExit(page)
                         }
                     }
-                    val pageProgress = predictiveBackProgressForPage(predictiveBackOutgoingPage, page, backProgress)
-                    Box(Modifier.fillMaxSize().graphicsLayer {
-                        val progress = pageProgress
-                        scaleX = 1f - .05f * progress
-                        scaleY = scaleX
-                        translationX = this.size.width * .12f * progress * if (direction == LayoutDirection.Rtl) -1f else 1f
-                    }) {
+                    Box(Modifier.fillMaxSize().workspaceBackTransform(page,
+                        outgoingPage = { backMotion.outgoingPage }, progress = { backMotion.progress },
+                        fromRight = { backMotion.swipeEdge == BackEventCompat.EDGE_RIGHT })) {
                         CompositionLocalProvider(LocalDockClearance provides clearance) {
                             holder.SaveableStateProvider(page.saveableKey) { Page(app, page.route) }
                         }
                     }
                 }
             }
-            if (main && (rail || dockVisible > 0f)) {
+            if (main && (rail || dockMounted)) {
                 val align = if (!rail) Alignment.BottomCenter else if (endRail) Alignment.CenterEnd else Alignment.CenterStart
                 val bounds = when {
                     rail && style == Appearance.Glass -> Modifier.width(size).wrapContentHeight()
@@ -261,14 +343,14 @@ internal fun Workspace(app: MobileApp, hardwareAccelerated: Boolean = LocalView.
                 if (floating && style == Appearance.Glass && dockSource == null) {
                     val tint = colors.background
                     Spacer(Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(size + gestureArea + 16.dp)
-                        .offset { IntOffset(0, ((size + gestureArea + 16.dp) * (1f - dockVisible)).roundToPx()) }
+                        .offset { IntOffset(0, ((size + gestureArea + 16.dp) * (1f - dockVisible.value)).roundToPx()) }
                         .background(Brush.verticalGradient(
                             0f to tint.copy(alpha = 0f), .42f to tint.copy(alpha = .47f),
                             .84f to tint.copy(alpha = .82f), 1f to tint.copy(alpha = .92f),
                         )))
                 }
                 Dock(app, destinations, dockSource, rail, labels, Modifier.align(align).then(modal).safeDrawingPadding().then(bounds)
-                    .offset { IntOffset(0, if (rail) 0 else ((size + gestureArea) * (1f - dockVisible)).roundToPx()) })
+                    .offset { IntOffset(0, if (rail) 0 else ((size + gestureArea) * (1f - dockVisible.value)).roundToPx()) })
             }
             FloatingMenuLayer(dockSource)
         }

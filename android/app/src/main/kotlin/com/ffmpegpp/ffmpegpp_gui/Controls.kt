@@ -25,11 +25,13 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.scale
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.drawOutline
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.Role
@@ -49,7 +51,7 @@ fun PageHeader(title: String, subtitle: String? = null, onBack: (() -> Unit)? = 
     val glass = LocalStyle.current == Appearance.Glass
     val app = LocalMobile.current
     Row(Modifier.fillMaxWidth().defaultMinSize(minHeight = if (glass) 56.dp else 64.dp)
-        .padding(start = if (onBack == null) 20.dp else 4.dp, end = if (glass) 10.dp else 8.dp,
+        .padding(start = if (glass) 10.dp else if (onBack == null) 20.dp else 4.dp, end = if (glass) 10.dp else 8.dp,
             top = 4.dp, bottom = 4.dp),
         verticalAlignment = Alignment.CenterVertically) {
         if (onBack != null) LiquidIconButton(
@@ -59,11 +61,18 @@ fun PageHeader(title: String, subtitle: String? = null, onBack: (() -> Unit)? = 
         ) {
             Icon(Icons.AutoMirrored.Rounded.ArrowBack, app.t("返回", "Back"))
         }
-        Column(Modifier.weight(1f).padding(start = if (onBack != null) 8.dp else 0.dp, end = 4.dp)) {
-            Text(title, Modifier.semantics { heading() }, maxLines = 2, overflow = TextOverflow.Ellipsis,
-                style = MaterialTheme.typography.titleLarge)
-            if (!subtitle.isNullOrBlank()) Text(subtitle, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                style = MaterialTheme.typography.bodySmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        Box(Modifier.weight(1f).padding(start = if (onBack != null) 6.dp else 0.dp, end = 4.dp)) {
+            @Composable fun Labels(modifier: Modifier) {
+                Column(modifier, verticalArrangement = Arrangement.Center) {
+                    Text(title, Modifier.semantics { heading() }, maxLines = 2, overflow = TextOverflow.Ellipsis,
+                        style = MaterialTheme.typography.titleLarge)
+                    if (!subtitle.isNullOrBlank()) Text(subtitle, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        style = MaterialTheme.typography.bodySmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                }
+            }
+            if (glass) HeaderCapsule {
+                Labels(Modifier.defaultMinSize(minHeight = 48.dp).padding(horizontal = 16.dp, vertical = 8.dp))
+            } else Labels(Modifier)
         }
         if (actions != null) HeaderCapsule(actions = actions)
     }
@@ -335,11 +344,12 @@ internal fun AppSlider(
                 Appearance.Glass -> {
                     // Keep the native thumb directly under the finger. Only its
                     // shape lags behind, relaxing when the user stops moving.
-                    val stretch = if (held && !LocalMotionDisabled.current) {
+                    val stretch: () -> Float = if (held && !LocalMotionDisabled.current) {
                         val position = state.coercedValueAsFraction
-                        val trail by animateFloatAsState(position, spring(.88f, 340f, .001f), label = "slider travel")
-                        (kotlin.math.abs(position - trail) * 5f).coerceAtMost(1f)
-                    } else 0f
+                        val trail = animateFloatAsState(position, spring(.88f, 340f, .001f), label = "slider travel")
+                        val deformation: () -> Float = { (kotlin.math.abs(position - trail.value) * 5f).coerceAtMost(1f) }
+                        deformation
+                    } else { { 0f } }
                     LiquidThumb(track, held, enabled, Modifier.size(38.dp, 24.dp), stretch)
                 }
                 Appearance.Material -> SliderDefaults.Thumb(interactionSource = source, colors = sliderColors)
@@ -392,16 +402,26 @@ internal fun SelectionMark(checked: Boolean, enabled: Boolean = true) {
             LocalStyle.current == Appearance.Glass -> spring(.62f, 550f, .001f)
             else -> tween(150)
         }, label = "selection mark")
-    val fraction = amount.coerceIn(0f, 1f)
-    val outline = colors.onSurfaceVariant.copy(alpha = if (enabled) .63f else .26f)
+    val edge = colors.onSurfaceVariant.copy(alpha = if (enabled) .63f else .26f)
     val base = colors.surfaceVariant.copy(alpha = if (enabled) .24f else .48f)
-    val fill = Brush.verticalGradient(listOf(
-        lerp(base, lerp(colors.primary, colors.onPrimary, .12f), fraction),
-        lerp(base, colors.primary, fraction),
-    ))
-    Box(Modifier.size(24.dp).background(fill, CircleShape)
-        .border(1.5.dp, lerp(outline, colors.primary, fraction), CircleShape), contentAlignment = Alignment.Center) {
-        if (amount > 0f) Icon(Icons.Rounded.Check, null, Modifier.size(18.dp).scale(amount), tint = colors.onPrimary)
+    Box(Modifier.size(24.dp).drawWithCache {
+        val outline = CircleShape.createOutline(size, layoutDirection, this)
+        val stroke = Stroke(1.5.dp.toPx())
+        onDrawBehind {
+            val fraction = amount.coerceIn(0f, 1f)
+            val fill = Brush.verticalGradient(listOf(
+                lerp(base, lerp(colors.primary, colors.onPrimary, .12f), fraction),
+                lerp(base, colors.primary, fraction),
+            ))
+            drawOutline(outline, fill)
+            drawCircle(lerp(edge, colors.primary, fraction), radius = (size.minDimension - stroke.width) / 2f, style = stroke)
+        }
+    }, contentAlignment = Alignment.Center) {
+        Icon(Icons.Rounded.Check, null, Modifier.size(18.dp).graphicsLayer {
+            scaleX = amount.coerceAtLeast(0f)
+            scaleY = scaleX
+            alpha = amount.coerceIn(0f, 1f)
+        }, tint = colors.onPrimary)
     }
 }
 

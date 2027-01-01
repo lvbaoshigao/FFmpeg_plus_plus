@@ -1,5 +1,6 @@
 package com.ffmpegpp.ffmpegpp_gui
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -9,7 +10,10 @@ import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
@@ -29,9 +33,13 @@ private fun marketSources(app: MobileApp): List<PluginSource> {
 }
 
 @Composable
-private fun SourceDialog(app: MobileApp, sources: List<PluginSource>, close: () -> Unit, changed: () -> Unit) {
+private fun SourceManager(app: MobileApp, sources: List<PluginSource>, close: () -> Unit, changed: () -> Unit) {
     val store = app.plugins
     val scope = rememberCoroutineScope()
+    val searchFocus = remember { FocusRequester() }
+    val focus = LocalFocusManager.current
+    var query by rememberSaveable { mutableStateOf("") }
+    var searching by rememberSaveable { mutableStateOf(false) }
     var action by remember { mutableStateOf("") }
     var current by remember { mutableStateOf<PluginSource?>(null) }
     var url by remember { mutableStateOf("") }
@@ -43,6 +51,7 @@ private fun SourceDialog(app: MobileApp, sources: List<PluginSource>, close: () 
     var hideWarning by remember { mutableStateOf(false) }
     val hidden = app.settings.optBoolean("pluginHideSourceWarning")
     fun reset() { action = ""; current = null; message = ""; token = ""; trusted = false }
+    fun closeSearch() { focus.clearFocus(); searching = false; query = "" }
     fun persist(items: List<PluginSource>) {
         app.put("pluginMarketSources", JSONArray(items.filterNot { it.builtin }.map { it.json() }))
     }
@@ -56,6 +65,53 @@ private fun SourceDialog(app: MobileApp, sources: List<PluginSource>, close: () 
             finally { busy = false }
         }
     }
+    BackHandler {
+        if (!busy) {
+            if (action.isNotEmpty()) reset() else if (searching) closeSearch() else close()
+        }
+    }
+    val filtered = sources.filter { source ->
+        query.isBlank() || listOf(source.url, source.ref, if (source.builtin) app.t("默认源", "Default") else "")
+            .any { it.contains(query.trim(), ignoreCase = true) }
+    }
+    Column(Modifier.fillMaxSize().imePadding()) {
+        SearchablePageHeader(app.t("管理插件源", "Manage sources"),
+            app.t("插件源 ", "Sources ") + sources.size, onBack = close,
+            label = app.t("搜索插件源", "Search sources"), query = query, update = { query = it },
+            searching = searching, open = { searching = true }, close = ::closeSearch, focus = searchFocus,
+        ) {}
+        Box(Modifier.fillMaxWidth().weight(1f)) {
+            LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(start = 16.dp, top = 8.dp, end = 16.dp, bottom = 96.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                if (filtered.isEmpty()) item {
+                    Panel { Text(app.t("没有匹配的插件源", "No matching sources")) }
+                }
+                items(filtered, key = { it.key }) { source ->
+                    Panel {
+                        Text(source.url, style = MaterialTheme.typography.titleSmall)
+                        val hasToken by produceState(false, source, action) {
+                            value = withContext(Dispatchers.IO) { store.vault.exists(source) }
+                        }
+                        PluginNote((if (source.builtin) app.t("默认源 · ", "Default · ") else "") + source.ref +
+                            if (hasToken) app.t(" · 已保存令牌", " · Token saved") else "")
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            if (source.github != null) TextButton({ current = source; action = "token" }) { Text(app.t("管理令牌", "Manage token")) }
+                            if (!source.builtin) TextButton({ current = source; action = "remove" }) { Text(app.t("移除", "Remove"), color = MaterialTheme.colorScheme.error) }
+                        }
+                    }
+                }
+                if (hidden) item {
+                    TextButton({ app.put("pluginHideSourceWarning", false) }) { Text(app.t("恢复第三方源提示", "Restore source warnings")) }
+                }
+            }
+            LiquidIconButton({ focus.clearFocus(); action = "add" },
+                Modifier.align(Alignment.BottomEnd).padding(20.dp).size(56.dp),
+                enabled = !busy && sources.size < 32, filled = true) {
+                Icon(Icons.Rounded.Add, app.t("新增软件源", "Add source"), Modifier.size(28.dp))
+            }
+        }
+    }
+    if (action.isEmpty()) return
     val title = when (action) {
         "add" -> app.t("添加插件源", "Add a source")
         "token" -> app.t("GitHub 访问令牌", "GitHub access token")
@@ -120,23 +176,6 @@ private fun SourceDialog(app: MobileApp, sources: List<PluginSource>, close: () 
                 AppTextField(token, { token = it }, Modifier.fillMaxWidth(), singleLine = true, enabled = !busy,
                     visualTransformation = PasswordVisualTransformation(), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
                     label = { Text(app.t("访问令牌", "Access token")) })
-            }
-            else -> {
-                LiquidPrimaryButton({ action = "add" }, enabled = sources.size < 32) { Text(app.t("添加源", "Add source")) }
-                for (source in sources) {
-                    HorizontalDivider()
-                    Text(source.url, style = MaterialTheme.typography.titleSmall)
-                    val hasToken by produceState(false, source, action) {
-                        value = withContext(Dispatchers.IO) { store.vault.exists(source) }
-                    }
-                    PluginNote((if (source.builtin) app.t("默认源 · ", "Default · ") else "") + source.ref +
-                        if (hasToken) app.t(" · 已保存令牌", " · Token saved") else "")
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        if (source.github != null) TextButton({ current = source; action = "token" }) { Text(app.t("管理令牌", "Manage token")) }
-                        if (!source.builtin) TextButton({ current = source; action = "remove" }) { Text(app.t("移除", "Remove"), color = MaterialTheme.colorScheme.error) }
-                    }
-                }
-                if (hidden) TextButton({ app.put("pluginHideSourceWarning", false) }) { Text(app.t("恢复第三方源提示", "Restore source warnings")) }
             }
         }
     }
@@ -245,6 +284,10 @@ internal fun MarketPage(app: MobileApp, loadCatalog: suspend (PluginSource) -> P
             }
         } finally { loading = false }
     }
+    if (manage) {
+        SourceManager(app, sources, { manage = false }) { catalogs.clear(); refresh++ }
+        return
+    }
     val visible = sources.filter { selected.isEmpty() || selected == it.key }
     val entries = visible.mapNotNull { catalogs[it.key] }.flatMap { catalog ->
         catalog.modules.filter { item ->
@@ -312,7 +355,6 @@ internal fun MarketPage(app: MobileApp, loadCatalog: suspend (PluginSource) -> P
             }
         }
     }
-    if (manage) SourceDialog(app, sources, { manage = false }) { catalogs.clear(); refresh++ }
     failure?.let { error -> PluginDialog(app, app.t("下载失败", "Download failed"), { failure = null }) { Text(error) } }
     candidate?.let { pkg -> PluginInstallDialog(app, pkg, { candidate = null }) { force ->
         candidate = null

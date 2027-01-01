@@ -23,20 +23,21 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.*
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.key.*
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.unit.*
@@ -217,6 +218,13 @@ internal fun FloatingMenuLayer(source: GlassSource?) {
         val safe = WindowInsets.safeDrawing.asPaddingValues()
         val anchor = menu.anchor
         var panel by remember { mutableStateOf(Rect.Zero) }
+        val corner = remember { RoundedCornerShape(24.dp) }
+        val cornerPx = with(LocalDensity.current) { 24.dp.toPx() }
+        val rim = glassRim(colors.surface, colors.primary)
+        fun animatedShape(t: Float): Shape {
+            val x = if (panel.width < 1f) .5f else ((anchor.center.x - panel.left) / panel.width).coerceIn(0f, 1f)
+            return if (t >= .72f) corner else dropShape(t, x, cornerPx)
+        }
         Box(Modifier.fillMaxSize().pointerInput(menu) {
             detectTapGestures { if (menu.open && !panel.contains(it)) menu.dismiss.value() }
         }.onPreviewKeyEvent {
@@ -230,25 +238,20 @@ internal fun FloatingMenuLayer(source: GlassSource?) {
                 else -> false
             }
         }.focusRequester(focus).focusable().padding(safe).padding(8.dp)) {
-            val t = phase.value
-            // Width reaches its maximum slightly after height. Leave a small
-            // overshoot and use the same trajectory in reverse on dismissal.
-            val width = 1f - (1f - t) * (1f - t) * (1f - 1.65f * t)
-            val height = 1f - (1f - t) * (1f - t) * (1f - 1.96f * t)
-            val clarity = ((t - .23f) / .45f).coerceIn(0f, 1f)
-            val x = if (panel.width < 1f) .5f else ((anchor.center.x - panel.left) / panel.width).coerceIn(0f, 1f)
-            val corner = 24.dp
-            val shape = if (t >= .72f) RoundedCornerShape(corner) else dropShape(t, x,
-                with(androidx.compose.ui.platform.LocalDensity.current) { corner.toPx() })
-            val surface = if (source == null) Modifier.glassFallback(colors, shape, !frosted)
+            val surface = if (source == null) Modifier.glassFallback(colors, corner, !frosted)
             else Modifier.sampleGlass(source, glassEffect(if (frosted) "frosted" else "liquidGlass", source.capabilities),
-                RoundedCornerShape(corner), colors.surfaceContainer.copy(alpha = if (frosted) .82f else
+                corner, colors.surfaceContainer.copy(alpha = if (frosted) .82f else
                     .51f - .25f * prefs.glassValue("glassClarity", .45f, 1f)),
                 prefs.glassValue("glassBlur", 16f, 48f).coerceAtLeast(10f).dp, 12.dp)
-            val textBlur = if (source != null && clarity < 1f) Modifier.blur((5f * (1f - clarity)).dp) else Modifier
             Box(Modifier.fillMaxSize().layoutPanel(anchor, rtl, safe) {
                 panel = it
             }.graphicsLayer {
+                // Keep the menu body and its measured rows out of the animation
+                // frame loop. Only the layer transform and outline change.
+                val t = phase.value
+                val width = 1f - (1f - t) * (1f - t) * (1f - 1.65f * t)
+                val height = 1f - (1f - t) * (1f - t) * (1f - 1.96f * t)
+                val clarity = ((t - .23f) / .45f).coerceIn(0f, 1f)
                 val startX = 40.dp.toPx().coerceAtMost(size.width) / size.width.coerceAtLeast(1f)
                 val startY = 40.dp.toPx().coerceAtMost(size.height) / size.height.coerceAtLeast(1f)
                 scaleX = startX + width * (1f - startX)
@@ -258,10 +261,19 @@ internal fun FloatingMenuLayer(source: GlassSource?) {
                 translationY = (anchor.center.y - panel.top - 20.dp.toPx()) * (1f - height) +
                     17.dp.toPx() * (1f - clarity) * width
                 alpha = (t * 8f).coerceIn(0f, 1f)
-            }.shadow(14.dp, shape, clip = true).then(surface)
-                .border(.75.dp, glassRim(colors.surface, colors.primary), shape)
+                shape = animatedShape(t)
+                clip = true
+                shadowElevation = 14.dp.toPx()
+            }.then(surface)
+                .drawWithCache {
+                    val stroke = Stroke(.75.dp.toPx())
+                    onDrawWithContent {
+                        drawContent()
+                        drawOutline(animatedShape(phase.value).createOutline(size, layoutDirection, this), rim, style = stroke)
+                    }
+                }
                 .background(Brush.verticalGradient(listOf(Color.White.copy(alpha = .09f * light.highlight),
-                    Color.Transparent, colors.primary.copy(alpha = .055f))), shape)
+                    Color.Transparent, colors.primary.copy(alpha = .055f))), corner)
                 .then(if (open) Modifier.semantics {
                     isTraversalGroup = true
                     paneTitle = menu.title.value
@@ -271,7 +283,7 @@ internal fun FloatingMenuLayer(source: GlassSource?) {
                     LocalGlassBackdrop provides null, LocalContentColor provides colors.onSurface) {
                     Column(Modifier.widthIn(min = 200.dp, max = 312.dp).width(IntrinsicSize.Max)
                         .verticalScroll(rememberScrollState()).padding(7.dp)
-                        .graphicsLayer { alpha = clarity }.then(textBlur), content = menu.content.value)
+                        .graphicsLayer { alpha = ((phase.value - .23f) / .45f).coerceIn(0f, 1f) }, content = menu.content.value)
                 }
             }
         }

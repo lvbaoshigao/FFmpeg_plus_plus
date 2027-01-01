@@ -132,17 +132,18 @@ fun CreditsPage(app: MobileApp) {
     if (sponsorOpen) SponsorDialog(app) { sponsorOpen = false }
     Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {
         PageHeader(app.t("引用与鸣谢", "Credits"), onBack = app::back)
-        LazyColumn(Modifier.widthIn(max = 840.dp).fillMaxSize(), contentPadding = PaddingValues(16.dp),
+        Row(Modifier.widthIn(max = 840.dp).fillMaxWidth().padding(horizontal = 32.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            val icon = remember(app.context) {
+                runCatching { app.context.assets.open("about/app-icon.png").use { BitmapFactory.decodeStream(it)?.asImageBitmap() } }.getOrNull()
+            }
+            if (icon != null) Image(icon, null, Modifier.size(48.dp))
+            Text("FFmpeg++", style = MaterialTheme.typography.titleLarge)
+        }
+        LazyColumn(Modifier.widthIn(max = 840.dp).weight(1f).fillMaxWidth(), contentPadding = PaddingValues(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)) {
             item {
                 Panel {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        val icon = remember(app.context) {
-                            runCatching { app.context.assets.open("about/app-icon.png").use { BitmapFactory.decodeStream(it)?.asImageBitmap() } }.getOrNull()
-                        }
-                        if (icon != null) Image(icon, null, Modifier.size(48.dp))
-                        Text("FFmpeg++", style = MaterialTheme.typography.titleLarge)
-                    }
                     Text(app.t("感谢开源项目与每一位社区贡献者。", "Thank you to the open-source projects and everyone who contributed."))
                     SettingRow(app.t("许可证与声明", "Licenses and notices"), "MITNC-1.1",
                         { licensesOpen = true }) { Icon(Icons.Default.Description, null) }
@@ -162,7 +163,7 @@ fun CreditsPage(app: MobileApp) {
                     Panel {
                         Text(project.name, style = MaterialTheme.typography.titleMedium)
                         AppSurface(shape = MaterialTheme.shapes.small, color = MaterialTheme.colorScheme.tertiaryContainer) {
-                            Text(project.license, Modifier.padding(horizontal = 8.dp, vertical = 4.dp), style = MaterialTheme.typography.labelMedium)
+                            Text(project.license, Modifier.padding(horizontal = 12.dp, vertical = 6.dp), style = MaterialTheme.typography.labelMedium)
                         }
                         Text(app.t(project.zh, project.en), color = MaterialTheme.colorScheme.onSurfaceVariant)
                         SelectionContainer { Text(project.url, style = MaterialTheme.typography.bodySmall) }

@@ -1,8 +1,6 @@
 package com.ffmpegpp.ffmpegpp_gui
 
-import android.graphics.Typeface
 import android.text.TextPaint
-import android.text.TextUtils
 import androidx.compose.foundation.Canvas
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.focus.FocusRequester
@@ -51,7 +49,6 @@ import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import org.json.JSONObject
-import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.floor
@@ -97,30 +94,6 @@ private fun JSONObject.portPoint(port: EditorPort): Offset {
         else -> 28f
     }
     return Offset(x, editorY + y)
-}
-
-private class Wire(val id: String, val start: Offset, val end: Offset, val control: Boolean) {
-    private val arm = Offset(max(40f, abs(end.x - start.x) * .48f), 0f)
-    private val a = start + arm
-    private val b = end - arm
-    fun path() = Path().apply {
-        moveTo(start.x, start.y)
-        cubicTo(a.x, a.y, b.x, b.y, end.x, end.y)
-    }
-    fun hit(p: Offset, tolerance: Float): Boolean {
-        var prev = start
-        for (i in 1..28) {
-            val t = i / 28f
-            val u = 1 - t
-            val sample = start * (u*u*u) + a * (3*u*u*t) + b * (3*u*t*t) + end * (t*t*t)
-            val d = sample - prev
-            val dot = (p - prev).let { it.x * d.x + it.y * d.y }
-            val projected = prev + d * (dot / d.getDistanceSquared().coerceAtLeast(.001f)).coerceIn(0f, 1f)
-            if ((p - projected).getDistance() <= tolerance) return true
-            prev = sample
-        }
-        return false
-    }
 }
 
 /** Gate symbols use the same world transform as node outlines and port hit targets. */
@@ -183,7 +156,7 @@ private class EditorScene(val session: EditorSession) {
         if (control && session.hideLogic) return@mapNotNull null
         val from = byId[edge.editorFrom] ?: return@mapNotNull null
         val to = byId[edge.editorTo] ?: return@mapNotNull null
-        Wire(edge.editorId, from.portPoint(if (control) EditorPort.Status else EditorPort.Out),
+        EditorWire(edge.editorId, from.portPoint(if (control) EditorPort.Status else EditorPort.Out),
             to.portPoint(if (control) EditorPort.Enable else EditorPort.In), control)
     }
     fun portAt(point: Offset): WireEnd? {
@@ -241,7 +214,7 @@ private fun EditorSession.tap(scene: EditorScene, point: Offset, long: Boolean) 
     }
 }
 
-private fun Modifier.canvasGestures(scene: EditorScene, update: (CanvasDrag) -> Unit): Modifier = pointerInput(scene) {
+private fun Modifier.canvasGestures(scene: EditorScene, onManipulate: () -> Unit, onZoom: () -> Unit, update: (CanvasDrag) -> Unit): Modifier = pointerInput(scene) {
     val session = scene.session
     val view = session.view
     awaitEachGesture {
@@ -280,6 +253,8 @@ private fun Modifier.canvasGestures(scene: EditorScene, update: (CanvasDrag) -> 
                     break
                 }
                 if (pressed >= 2) {
+                    if (!transformed) onManipulate()
+                    onZoom()
                     transformed = true
                     update(CanvasDrag())
                     val centroid = event.calculateCentroid(useCurrent = false)
@@ -293,6 +268,7 @@ private fun Modifier.canvasGestures(scene: EditorScene, update: (CanvasDrag) -> 
                         if (target != null && target.editorId !in session.selected) session.select(target.editorId)
                         if (group != null) session.pickBlock(group.editorId)
                     }
+                    if (!dragged) onManipulate()
                     dragged = true
                     preview = when {
                         port != null -> CanvasDrag(end = port, pointer = view.world(current))
@@ -332,13 +308,20 @@ private fun Modifier.canvasGestures(scene: EditorScene, update: (CanvasDrag) -> 
 }
 
 @Composable
-internal fun EditorCanvas(s: EditorSession, modifier: Modifier, closePane: (() -> Unit)? = null) {
+internal fun EditorCanvas(s: EditorSession, modifier: Modifier, closePane: (() -> Unit)? = null,
+    onManipulate: () -> Unit = {}, onZoom: () -> Unit = {},
+) {
     val colors = MaterialTheme.colorScheme
     val density = LocalDensity.current
     val view = s.view
     val scene = remember(s, s.graph, s.hideLogic) { EditorScene(s) }
     var drag by remember(scene) { mutableStateOf(CanvasDrag()) }
-    val paint = remember { TextPaint(android.graphics.Paint.ANTI_ALIAS_FLAG) }
+    // Keep both labels for every scene item when zoomed out. A fixed small LRU
+    // would evict the first visible titles before the next frame reaches them.
+    val textCache = remember(s, scene.nodes.size, scene.graph.blocks.size) {
+        EditorTextCache(max(256, (scene.nodes.size + scene.graph.blocks.size) * 2))
+    }
+    val paint = textCache.paint
     val focus = remember { FocusRequester() }
     LaunchedEffect(s, s.panel) { if (s.panel == null) focus.requestFocus() }
     val iec = s.app.settings.optString("gateStd") == "iec"
@@ -357,9 +340,12 @@ internal fun EditorCanvas(s: EditorSession, modifier: Modifier, closePane: (() -
     val description = if (closePane == null) s.t("节点画布，点击查看图列表", "Node canvas. Open graph list")
         else s.t("节点画布，点击关闭面板", "Node canvas. Tap to close the panel")
     // Keep the camera usable beside a form, but never change its target mid-edit.
-    val gestures = if (closePane == null) Modifier.canvasGestures(scene) { drag = it }
+    val gestures = if (closePane == null) Modifier.canvasGestures(scene, onManipulate, onZoom) { drag = it }
     else Modifier.pointerInput(view) {
-        detectTransformGestures { focus, pan, zoom, _ -> view.transform(focus / density.density, zoom, pan / density.density) }
+        detectTransformGestures { focus, pan, zoom, _ ->
+            onManipulate(); if (zoom != 1f) onZoom()
+            view.transform(focus / density.density, zoom, pan / density.density)
+        }
     }.pointerInput(s.panel) { detectTapGestures { closePane() } }
     Box(modifier.clipToBounds().background(bg)) {
         Canvas(Modifier.fillMaxSize().onSizeChanged { px ->
@@ -375,12 +361,11 @@ internal fun EditorCanvas(s: EditorSession, modifier: Modifier, closePane: (() -
             editorGrid(gridStyle, gridInk, origin, zoom)
             val active = drag
             fun shift(id: String) = if (id in active.ids) active.delta else Offset.Zero
-            val visible = Rect(view.world(Offset.Zero), view.world(Offset(view.size.width, view.size.height))).inflate(40f)
+            val visible = Rect(view.world(Offset.Zero), view.world(Offset(view.size.width, view.size.height)))
+                .inflate(max(40f, 16f / zoom))
             fun DrawScope.label(text: String, at: Offset, width: Float, size: Float, color: Color, bold: Boolean = false) {
                 paint.color = color.toArgb()
-                paint.textSize = size * density.fontScale.coerceIn(.9f, 1.4f)
-                paint.typeface = if (bold) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
-                val line = TextUtils.ellipsize(text, paint, width, TextUtils.TruncateAt.END).toString()
+                val line = textCache.fit(text, width, size * density.fontScale.coerceIn(.9f, 1.4f), bold)
                 drawContext.canvas.nativeCanvas.drawText(line, at.x, at.y, paint)
             }
             withTransform({ translate(origin.x, origin.y); scale(scale, scale, Offset.Zero) }) {
@@ -396,9 +381,10 @@ internal fun EditorCanvas(s: EditorSession, modifier: Modifier, closePane: (() -
                 }
                 scene.wires.forEach { wire ->
                     val edge = scene.edgesById[wire.id] ?: return@forEach
-                    val moved = if (active.ids.isEmpty()) wire else Wire(wire.id, wire.start + shift(edge.editorFrom), wire.end + shift(edge.editorTo), wire.control)
+                    val moved = wire.shifted(shift(edge.editorFrom), shift(edge.editorTo))
+                    if (!moved.bounds.overlaps(visible)) return@forEach
                     val ink = if (wire.control) colors.tertiary else colors.primary
-                    val path = moved.path()
+                    val path = moved.path
                     if (wire.id == s.edgeId) drawPath(path, colors.primaryContainer, style = Stroke(12f / zoom))
                     drawPath(path, ink, style = Stroke((if (wire.id == s.edgeId) 4f else 2.5f) / zoom,
                         pathEffect = if (wire.control) PathEffect.dashPathEffect(floatArrayOf(10f, 6f)) else null))
@@ -450,9 +436,9 @@ internal fun EditorCanvas(s: EditorSession, modifier: Modifier, closePane: (() -
                 }
                 active.end?.let { end ->
                     val originPoint = scene.byId[end.id]?.portPoint(end.port) ?: return@let
-                    val wire = if (end.port.input) Wire("", active.pointer, originPoint, end.port.control)
-                        else Wire("", originPoint, active.pointer, end.port.control)
-                    drawPath(wire.path(), if (end.port.control) colors.tertiary else colors.primary, style = Stroke(3f / zoom))
+                    val wire = if (end.port.input) EditorWire("", active.pointer, originPoint, end.port.control)
+                        else EditorWire("", originPoint, active.pointer, end.port.control)
+                    drawPath(wire.path, if (end.port.control) colors.tertiary else colors.primary, style = Stroke(3f / zoom))
                 }
                 active.box?.let { rect ->
                     drawRect(colors.primary.copy(alpha = .16f), rect.topLeft, rect.size)

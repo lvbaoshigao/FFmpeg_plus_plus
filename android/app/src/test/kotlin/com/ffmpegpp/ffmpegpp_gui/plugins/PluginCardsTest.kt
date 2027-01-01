@@ -56,7 +56,7 @@ class PluginCardsTest {
         val bitmap = compose.runOnIdle {
             Bitmap.createBitmap(root.width, root.height, Bitmap.Config.ARGB_8888).also { root.draw(Canvas(it)) }
         }
-        val output = File("build/reports/ui/market-$name.png")
+        val output = File(System.getenv("FFMPEGPP_UI_CAPTURE_DIR") ?: "build/reports/ui", "kotlin-market-$name.png")
         output.parentFile!!.mkdirs()
         output.outputStream().use { check(bitmap.compress(Bitmap.CompressFormat.PNG, 100, it)) }
         bitmap.recycle()
@@ -113,7 +113,7 @@ class PluginCardsTest {
         compose.onNodeWithContentDescription("清空搜索").performClick()
         compose.onNodeWithText("响度标准化").assertIsDisplayed()
         compose.onNodeWithContentDescription("管理插件源").performClick()
-        val sources = compose.onNodeWithText("添加源").assertIsDisplayed().fetchSemanticsNode()
+        val sources = compose.onNodeWithContentDescription("新增软件源").assertIsDisplayed().fetchSemanticsNode()
         capture("sources", (sources.root as ViewRootForTest).view)
     }
 

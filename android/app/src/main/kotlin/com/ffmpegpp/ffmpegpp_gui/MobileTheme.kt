@@ -59,22 +59,22 @@ internal fun panelShape() = if (LocalStyle.current == Appearance.Material)
 private fun themeColors(style: Appearance, dark: Boolean): ColorScheme {
     if (style == Appearance.Material) return if (dark) darkColorScheme() else lightColorScheme()
     return if (dark) darkColorScheme(
-        primary = Color(0xFF91BFFF),
-        onPrimary = Color(0xFF09295B), primaryContainer = Color(0xFF243F70),
-        onPrimaryContainer = Color(0xFFE3EDFF), secondary = Color(0xFF89D7DA),
-        onSecondary = Color(0xFF00373B), background = Color(0xFF0B101C),
-        surface = Color(0xFF192235),
-        surfaceContainer = Color(0xFF232C3F), surfaceVariant = Color(0xFF2D3547),
-        onSurfaceVariant = Color(0xFFC4CDDF), outlineVariant = Color(0xFF424D61),
-        onSurface = Color(0xFFF0F3FC), onBackground = Color(0xFFF0F3FC),
+        primary = Color(0xFFE5E5EA),
+        onPrimary = Color(0xFF242426), primaryContainer = Color(0xFF414144),
+        onPrimaryContainer = Color(0xFFF2F2F7), secondary = Color(0xFFD1D1D6),
+        onSecondary = Color(0xFF242426), background = Color(0xFF1C1C1E),
+        surface = Color(0xFF29292C),
+        surfaceContainer = Color(0xFF333336), surfaceVariant = Color(0xFF414144),
+        onSurfaceVariant = Color(0xFFC7C7CC), outlineVariant = Color(0xFF535356),
+        onSurface = Color(0xFFF5F5F7), onBackground = Color(0xFFF5F5F7),
     ) else lightColorScheme(
-        primary = Color(0xFF0958CC),
-        onPrimary = Color.White, primaryContainer = Color(0xFFDCE8FF),
-        onPrimaryContainer = Color(0xFF0C3474), secondary = Color(0xFF05666C),
-        onSecondary = Color.White, background = Color(0xFFF4F6FC),
-        surface = Color.White, surfaceContainer = Color(0xFFF3F6FC),
-        surfaceVariant = Color(0xFFE5ECF6), onSurfaceVariant = Color(0xFF3D4E67),
-        outlineVariant = Color(0xFFC7D1E2), onSurface = Color(0xFF13213A), onBackground = Color(0xFF13213A),
+        primary = Color(0xFF3A3A3C),
+        onPrimary = Color.White, primaryContainer = Color(0xFFE5E5EA),
+        onPrimaryContainer = Color(0xFF1C1C1E), secondary = Color(0xFF48484A),
+        onSecondary = Color.White, background = Color.White,
+        surface = Color.White, surfaceContainer = Color(0xFFF2F2F7),
+        surfaceVariant = Color(0xFFE5E5EA), onSurfaceVariant = Color(0xFF636366),
+        outlineVariant = Color(0xFFD1D1D6), onSurface = Color(0xFF1C1C1E), onBackground = Color(0xFF1C1C1E),
     )
 }
 

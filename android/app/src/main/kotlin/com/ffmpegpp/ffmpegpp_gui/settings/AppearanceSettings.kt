@@ -146,7 +146,8 @@ internal fun ThemeSettings(app: MobileApp) {
             app.t("纯黑背景", "Pure black background"),
             hint = if (app.settings.optString("backgroundImage").isNotBlank() ||
                 (app.settings.accentSource(Build.VERSION.SDK_INT) == AccentSource.Single && app.settings.optLong("themeColor2", -1L) != -1L))
-                app.t("开启后暂时隐藏壁纸和渐变。", "Temporarily hides wallpaper and gradients.") else null)
+                app.t("开启后暂时隐藏壁纸和渐变。", "Temporarily hides wallpaper and gradients.") else
+                app.t("页面使用纯黑背景，卡片保留当前材质。", "Use a black page background while keeping the current card materials."))
         PaletteSettings(app, glass)
         if ((app.settings.optJSONObject("pluginAppearance")?.length() ?: 0) > 0) {
             TextButton({ app.put("pluginAppearance", JSONObject()) }) {

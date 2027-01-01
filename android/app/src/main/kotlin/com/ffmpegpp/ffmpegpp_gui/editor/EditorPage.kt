@@ -25,6 +25,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.paneTitle
 import androidx.compose.ui.semantics.semantics
@@ -115,60 +116,74 @@ fun EditorPage(app: MobileApp) {
         }
     }
     BackHandler { back() }
-    val title = if (s.template) s.t("编辑配置", "Edit preset") else s.t("节点编辑器", "Node editor")
-    val subtitle = if (s.batch) s.t("批量编辑 ${s.targets.size} 个文件", "Editing ${s.targets.size} files") else item.name
-    // A soft keyboard can leave a portrait device wider than the visible content.
-    // Only change the editor layout when the actual window is in landscape.
     val landscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
+    val chrome = remember(s) { EditorChromeState() }
+    var renaming by remember(s) { mutableStateOf(false) }
+    val documentName = s.graph.document().optString("name").ifBlank { item.name }
+    val documentDetails = s.t("${s.graph.nodes.size} 个节点", "${s.graph.nodes.size} nodes") + " · " +
+        item.info.optLong("size").takeIf { it > 0 }?.let { android.text.format.Formatter.formatShortFileSize(app.context, it) }.orEmpty().ifBlank { "—" }
+    val toolbarHeight = maxOf((48f * app.settings.editorScale("editorToolbarScale").coerceIn(1f, 1.1f)).dp,
+        editorDocumentPillHeight(documentName, documentDetails))
+    LaunchedEffect(chrome.zoomPulse) {
+        if (chrome.zoomPulse > 0) {
+            kotlinx.coroutines.delay(1400)
+            chrome.zoomFeedback = false
+        }
+    }
     BoxWithConstraints(Modifier.fillMaxSize().editorKeys(s)) {
-        val wide = landscape && maxWidth >= 480.dp
-        val inline = wide && maxWidth >= 560.dp
         val panel = s.panel?.takeIf { it in editorSheets }
-        val side = panel?.takeIf { inline }
-        val headingWidth = (maxWidth - 680.dp).coerceIn(96.dp, 180.dp)
-        val panelWidth = (maxWidth * .46f).coerceIn(312.dp, 460.dp)
-        val rotateInHeader = maxWidth >= 380.dp
+        val panelWidth = minOf(maxWidth * (if (landscape) .42f else .72f), if (landscape) 400.dp else 320.dp)
         Row(Modifier.fillMaxSize()) {
-            Column(Modifier.weight(1f).fillMaxHeight()) {
-                if (wide) {
-                    Row(Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically) {
-                        LiquidIconButton(::back, Modifier.size(48.dp), tonal = true) {
-                            Icon(Icons.AutoMirrored.Rounded.ArrowBack, s.t("返回", "Back"))
-                        }
-                        val caption = if (side == null) Modifier.width(headingWidth) else Modifier.weight(1f)
-                        Column(caption.padding(horizontal = 6.dp)) {
-                            Text(title, Modifier.semantics { heading() }, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                                style = MaterialTheme.typography.titleMedium)
-                            Text(s.selectionSummary() ?: subtitle, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
-                        }
-                        if (side == null) {
-                            EditorActions(s, Modifier.weight(1f), includeSelection = true)
-                            HeaderCapsule { HeaderActions(s, rotateInHeader = true) }
-                        } else RotateEditor(s)
-                    }
-                } else {
-                    PageHeader(title, subtitle, ::back) { HeaderActions(s, rotateInHeader) }
-                }
-                EditorCanvas(s, Modifier.fillMaxWidth().weight(1f), if (side != null) ::closePanel else null)
-                if (!wide) EditorBar(s, rotateInHeader)
-            }
-            if (side != null) {
-                AppSurface(Modifier.width(panelWidth).fillMaxHeight().padding(6.dp),
+            EditorCanvas(s, Modifier.weight(1f).fillMaxHeight(),
+                if (panel == null) null else ::closePanel,
+                onManipulate = chrome::hide,
+                onZoom = { chrome.zoomFeedback = true; chrome.zoomPulse++ })
+            if (panel != null) {
+                AppSurface(Modifier.width(panelWidth).fillMaxHeight().padding(top = toolbarHeight + 16.dp, end = 6.dp, bottom = 6.dp),
                     shape = MaterialTheme.shapes.large, color = MaterialTheme.colorScheme.surfaceContainer) {
-                    EditorSheet(s, side, draft, ::closePanel, compact = true)
+                    EditorSheet(s, panel, draft, ::closePanel, compact = true)
                 }
             }
         }
-        if (panel != null && !inline) {
-            Dialog(::closePanel, properties = DialogProperties(usePlatformDefaultWidth = false)) {
-                AppSurface(Modifier.safeDrawingPadding().imePadding().padding(8.dp).widthIn(max = 620.dp).fillMaxWidth().fillMaxHeight(.94f),
-                    shape = MaterialTheme.shapes.large, dialog = true) {
-                    EditorSheet(s, panel, draft, ::closePanel, compact = false)
-                }
+        if (chrome.top) Row(Modifier.align(Alignment.TopCenter).fillMaxWidth().padding(8.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+            EditorRoundAction(Icons.AutoMirrored.Rounded.ArrowBack, s.t("返回", "Back"), toolbarHeight, ::back)
+            EditorDocumentPill(documentName, documentDetails,
+                Modifier.weight(1f).height(toolbarHeight), { renaming = true })
+            if (app.settings.optBoolean("aiEnabled", false))
+                EditorRoundAction(Icons.Default.SmartToy, s.t("AI 助手", "AI assistant"), toolbarHeight) { app.go("chat") }
+            EditorRoundAction(Icons.Default.Save, s.t("保存", "Save"), toolbarHeight) {
+                s.applyCurrent(); draft.discard(); s.saved(); app.toast(s.t("已应用节点图", "Graph applied"))
             }
-        }
+        } else EditorEdgeHandle(Modifier.align(Alignment.TopCenter), "top", s.t("显示顶部工具栏", "Show top toolbar")) { chrome.top = true }
+        val controlsWidth = if (panel == null) maxWidth - 16.dp else maxWidth - panelWidth - 16.dp
+        if (chrome.bottom) EditorControlPill(Modifier.align(Alignment.BottomStart).padding(start = 8.dp, bottom = 68.dp)
+            .widthIn(max = controlsWidth.coerceAtLeast(48.dp))) {
+            EditorActions(s, Modifier, includeSelection = true, rotate = true, zoom = false)
+        } else EditorEdgeHandle(Modifier.align(Alignment.BottomCenter), "bottom", s.t("显示底部工具栏", "Show bottom toolbar")) { chrome.bottom = true }
+        if (chrome.left || chrome.zoomFeedback) EditorControlPill(Modifier.align(Alignment.BottomStart)
+            .padding(start = 8.dp, bottom = 8.dp)
+            .widthIn(max = controlsWidth.coerceAtLeast(48.dp))) {
+            Row(Modifier.horizontalScroll(rememberScrollState()), verticalAlignment = Alignment.CenterVertically) {
+                ActionIcon(Icons.Default.Remove, s.t("缩小", "Zoom out")) { s.view.transform(s.view.center, 1 / 1.25f) }
+                TextButton({ s.view.fit(s.graph, s.hideLogic) }) { Text("${(s.view.zoom * 100).toInt()}%") }
+                ActionIcon(Icons.Default.ZoomIn, s.t("放大", "Zoom in")) { s.view.transform(s.view.center, 1.25f) }
+                ActionIcon(Icons.Default.FitScreen, s.t("适应屏幕", "Fit screen")) { s.view.fit(s.graph, s.hideLogic) }
+            }
+        } else EditorEdgeHandle(Modifier.align(Alignment.CenterStart), "left", s.t("显示缩放工具栏", "Show zoom toolbar")) { chrome.left = true }
+        if (chrome.right) EditorControlPill(Modifier.align(Alignment.CenterEnd)
+            .padding(start = 8.dp, end = if (panel == null) 8.dp else panelWidth + 8.dp, top = 8.dp, bottom = 8.dp)
+            .testTag("editor-node-toolbar")) {
+            Column {
+                ActionIcon(Icons.Default.Add, s.t("添加节点", "Add node")) { s.tools() }
+                ActionIcon(Icons.Default.Tune, s.t("属性", "Properties"), s.hasSelection) { s.panel = EditorPanel.Properties }
+            }
+        } else EditorEdgeHandle(Modifier.align(Alignment.CenterEnd).padding(end = if (panel == null) 0.dp else panelWidth),
+            "right", s.t("显示节点工具栏", "Show node toolbar")) { chrome.right = true }
+    }
+    if (renaming) TextEntryDialog(s.t("配置名称", "Configuration name"), documentName, { renaming = false }) { value ->
+        if (value.isNotBlank()) s.edit { renameDocument(value.trim()) }
+        renaming = false
     }
     when (s.panel) {
         EditorPanel.Save -> TextEntryDialog(s.t("另存到配置库", "Save copy to library"),
@@ -277,7 +292,7 @@ private fun EditorBar(s: EditorSession, rotateInHeader: Boolean) {
 }
 
 @Composable
-private fun EditorActions(s: EditorSession, modifier: Modifier, includeSelection: Boolean = false, rotate: Boolean = false) {
+private fun EditorActions(s: EditorSession, modifier: Modifier, includeSelection: Boolean = false, rotate: Boolean = false, zoom: Boolean = true) {
     val zoomScale = s.app.settings.editorScale("editorZoomScale")
     val selection = s.selected
     key(s.hasSelection, s.selecting, s.pending, s.probe) {
@@ -285,6 +300,9 @@ private fun EditorActions(s: EditorSession, modifier: Modifier, includeSelection
             verticalAlignment = Alignment.CenterVertically) {
             if (includeSelection && s.selectionSummary() != null) SelectionActions(s)
             LiquidIconButton({ s.tools() }, Modifier.size(48.dp), filled = true) { Icon(Icons.Default.Add, s.t("添加节点", "Add node")) }
+            ActionIcon(Icons.Default.MoreVert, s.t("更多操作", "More actions")) { s.panel = EditorPanel.Options }
+            ActionIcon(Icons.AutoMirrored.Filled.Undo, s.t("撤销", "Undo"), s.canUndo, s::undo)
+            ActionIcon(Icons.AutoMirrored.Filled.Redo, s.t("重做", "Redo"), s.canRedo, s::redo)
             if (rotate) RotateEditor(s)
             if (selection.isNotEmpty() || s.selecting) {
                 ActionIcon(Icons.Default.SelectAll, s.t("全选", "Select all")) { s.selectAll() }
@@ -298,10 +316,12 @@ private fun EditorActions(s: EditorSession, modifier: Modifier, includeSelection
                 ActionIcon(Icons.Default.Checklist, s.t("框选或多选", "Box or multi-select")) { s.selecting = true }
                 ActionIcon(Icons.Default.AccountTree, s.t("预览节点图", "Graph preview")) { s.panel = EditorPanel.Preview }
             }
+            if (zoom) {
             ActionIcon(Icons.Default.Remove, s.t("缩小", "Zoom out"), click = { s.view.transform(s.view.center, 1 / 1.25f) }, scale = zoomScale)
             TextButton({ s.view.fit(s.graph, s.hideLogic) }) { Text("${(s.view.zoom * 100).toInt()}%") }
             ActionIcon(Icons.Default.ZoomIn, s.t("放大", "Zoom in"), click = { s.view.transform(s.view.center, 1.25f) }, scale = zoomScale)
             ActionIcon(Icons.Default.FitScreen, s.t("适应屏幕", "Fit screen"), click = { s.view.fit(s.graph, s.hideLogic) }, scale = zoomScale)
+            }
             ActionIcon(Icons.Default.AutoFixHigh, s.t("自动布局", "Arrange")) { s.arrangeGraph() }
         }
     }

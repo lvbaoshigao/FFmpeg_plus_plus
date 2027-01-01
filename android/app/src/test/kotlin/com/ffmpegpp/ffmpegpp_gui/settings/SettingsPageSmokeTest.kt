@@ -23,13 +23,23 @@ class SettingsPageSmokeTest {
 
     @Test fun settingsPageOpensSearchAndSettingsDetails() {
         val app = createApp()
-        compose.runOnUiThread { app.go("settings") }
+        compose.runOnUiThread {
+            app.putSettings(mapOf("pluginsEnabled" to true, "disableAnimations" to true))
+            app.go("settings")
+        }
         compose.setContent { MobileTheme(app) { Workspace(app, hardwareAccelerated = true) } }
 
         compose.onNodeWithText("Settings").assertExists()
-        compose.onNodeWithText("Search settings").assertExists()
+        compose.onNode(hasSetTextAction()).assertDoesNotExist()
+        compose.onNodeWithContentDescription("Search settings").performClick()
+        compose.onNode(hasSetTextAction()).performTextInput("Language")
+        compose.onNodeWithContentDescription("Close search").performClick()
+        compose.onNode(hasSetTextAction()).assertDoesNotExist()
+        compose.onNodeWithText("Theme and cards").assertExists()
         compose.onNodeWithText("Language").performClick()
         compose.onNodeWithText("Interface language").assertExists()
+        compose.onNodeWithText("Plugin display language").assertDoesNotExist()
+        compose.onNodeWithText("Icon packs").assertDoesNotExist()
     }
 
     @Test fun canvasSettingsCanBeFoundAndPersistIndependently() {
@@ -39,6 +49,7 @@ class SettingsPageSmokeTest {
             app.go("settings")
         }
         compose.setContent { MobileTheme(app) { Workspace(app, hardwareAccelerated = false) } }
+        compose.onNodeWithContentDescription("Search settings").performClick()
         compose.onNode(hasSetTextAction()).performTextInput("Grid style")
         compose.onNodeWithText("Node editor").performClick()
         val snap = compose.onNodeWithText("Snap to grid")
