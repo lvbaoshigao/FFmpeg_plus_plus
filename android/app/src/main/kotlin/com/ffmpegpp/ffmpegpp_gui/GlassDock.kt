@@ -224,7 +224,7 @@ private fun Modifier.dockShell(
         val opacity = if (blur < 4f) .90f else if (liquid) .52f - .35f * clarity else .84f - .16f * clarity
         Modifier.sampleGlass(source, effect, CircleShape, colors.surface.copy(alpha = opacity), blur.dp, 4.dp, transform)
     }
-    return then(base).floatingGlassEdge(source != null).drawWithCache {
+    return then(base).floatingGlassEdge().drawWithCache {
         val corner = CornerRadius(size.minDimension / 2f)
         val radius = size.height.coerceAtLeast(1f) * 1.35f
         val strength = light.highlight * if (dark) .07f else .13f
@@ -249,17 +249,7 @@ private fun Modifier.dockLens(motion: DockMotion, lastIndex: Int, rtl: Boolean):
         scaleX = motion.widthScale
         scaleY = motion.heightScale
     }
-    val optical = graphicsLayer(scale).drawWithCache {
-        val corner = CornerRadius(size.minDimension / 2f)
-        val edge = if (dark) Color.Black else colors.onSurface
-        val strokes = List(4) { Stroke((it + 1).dp.toPx() * 2f) }
-        onDrawBehind {
-            if (motion.pressure > 0f) strokes.forEachIndexed { i, stroke ->
-                drawRoundRect(edge, Offset(0f, 1.dp.toPx()), size, corner,
-                    alpha = motion.pressure * (4 - i) * .008f, style = stroke)
-            }
-        }
-    }
+    val optical = graphicsLayer(scale)
     val shade = if (dark) Color.White else colors.onSurface
     val glint = (light.highlight * light.edge).coerceAtMost(1f)
     return optical.drawWithCache {

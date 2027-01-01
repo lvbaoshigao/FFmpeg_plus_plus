@@ -204,7 +204,6 @@ internal fun ExpandingSearch(
                 Spacer(Modifier.matchParentSize().padding(1.dp).graphicsLayer {
                     val split = searchProgress(expansion.value, .29f, .86f)
                     shape = if (split == 0f || size.width < 80.dp.toPx()) CircleShape else searchShape(split)
-                    shadowElevation = 3.5.dp.toPx()
                     clip = true
                 }.then(shell).drawWithCache {
                     val split = searchProgress(expansion.value, .29f, .86f)
@@ -218,7 +217,7 @@ internal fun ExpandingSearch(
                     }
                 })
             } else {
-                val face = Modifier.padding(1.dp).floatingGlassEdge(source != null).then(shell)
+                val face = Modifier.padding(1.dp).floatingGlassEdge().then(shell)
                 Row(Modifier.matchParentSize()) {
                     Spacer(Modifier.weight(1f).fillMaxHeight().then(face))
                     Spacer(Modifier.searchGap(expansion))

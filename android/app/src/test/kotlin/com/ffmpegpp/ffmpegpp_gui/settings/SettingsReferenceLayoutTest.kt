@@ -110,6 +110,19 @@ class SettingsReferenceLayoutTest {
         settings()
         compose.onNode(hasSetTextAction()).assertDoesNotExist()
         singleLine("设置")
+        val titlePill = compose.onNodeWithTag("page-title-pill").assertHeightIsEqualTo(40.dp)
+            .fetchSemanticsNode().boundsInRoot
+        assertTrue("The settings title must remain a long pill", titlePill.width > titlePill.height)
+        assertTrue("The title pill must leave space for the fixed actions",
+            titlePill.width <= with(compose.density) { 180.dp.toPx() } + 1f)
+        val titleText = compose.onNodeWithText("设置", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+        val titleInset = with(compose.density) { 12.dp.toPx() }
+        assertEquals("The title must keep the shared left inset", titleInset, titleText.left - titlePill.left, 1f)
+        assertEquals("The title must keep the shared right inset", titleInset, titlePill.right - titleText.right, 1f)
+        val card = compose.onAllNodesWithTag("settings-group-card").onFirst().fetchSemanticsNode().boundsInRoot
+        val screenInset = with(compose.density) { 10.dp.toPx() }
+        assertEquals("Cards must leave more room at the left screen edge", screenInset, card.left, 1f)
+        assertEquals("Cards must leave the same room at the right screen edge", screenInset, view.width - card.right, 1f)
         val rows = listOf("语言", "主题与卡片", "图标包与语言包", "背景", "字体").map { label ->
             compose.onNodeWithText(label).assertIsDisplayed().fetchSemanticsNode().boundsInRoot
         }

@@ -154,6 +154,17 @@ class EditorChromePlacementTest {
             entries.drop(index + 1).forEach { second -> assertSeparate(first.key, first.value, second.key, second.value) }
         }
         val document = checkNotNull(pills["document"])
+        assertTrue("The document frame must remain a long pill", document.width > document.height)
+        assertTrue("The document frame must leave room for the fixed actions",
+            document.width <= with(compose.density) { 180.dp.toPx() } + 1f)
+        assertEquals("The document frame must retain the shared header height",
+            with(compose.density) { 40.dp.toPx() }, document.height, 1f)
+        for (label in listOf("back", "save") + if (ai.isNotEmpty()) listOf("ai") else emptyList()) {
+            val action = checkNotNull(pills[label])
+            assertEquals("$label must keep a 40dp circular footprint",
+                with(compose.density) { 40.dp.toPx() }, action.width, 1f)
+            assertEquals("$label must remain circular", action.width, action.height, 1f)
+        }
         val title = compose.onNodeWithTag("editor-document-title", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
         val details = compose.onNodeWithTag("editor-document-details", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
         val horizontalInset = with(compose.density) { 12.dp.toPx() }
@@ -200,8 +211,10 @@ class EditorChromePlacementTest {
         launch()
         assertChromeFits()
         val defaultHeader = bounds("editor-document-pill")
-        assertTrue("The two-line header must be readable without excessive height",
-            defaultHeader.height in with(compose.density) { 40.dp.toPx() - 1f..48.dp.toPx() + 1f })
+        assertTrue("Document title must have a long pill whose width follows its text",
+            defaultHeader.width > defaultHeader.height && defaultHeader.width <= with(compose.density) { 180.dp.toPx() } + 1f)
+        assertEquals("Document pill must match the adjacent circular action height",
+            bounds("editor-header-action-返回").height, defaultHeader.height, 1f)
         compose.onNodeWithTag("editor-minimap").assertExists()
         capture("portrait")
         compose.onNodeWithContentDescription("添加节点").performClick()

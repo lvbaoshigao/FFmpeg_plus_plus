@@ -121,7 +121,7 @@ internal fun SelectionField(
                     ExposedDropdownMenu(expanded = open, onDismissRequest = { open = false }, matchAnchorWidth = false,
                         modifier = if (glass) bounds.glassWindow(panel, animateIn = false) else bounds,
                         shape = panel, containerColor = if (glass) Color.Transparent else colors.surfaceContainerHigh,
-                        shadowElevation = if (glass) 8.dp else MenuDefaults.ShadowElevation) {
+                        shadowElevation = if (glass) 0.dp else MenuDefaults.ShadowElevation) {
                         content(open) { open = false }
                     }
                 }

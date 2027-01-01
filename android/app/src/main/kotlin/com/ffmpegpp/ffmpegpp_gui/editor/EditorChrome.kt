@@ -25,13 +25,12 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.*
 import kotlinx.coroutines.delay
 import kotlin.math.roundToInt
-import kotlin.math.ceil
 
 internal val EditorControlSize = 36.dp
-internal val EditorHeaderMinHeight = 40.dp
-internal val EditorHeaderMaxWidth = 190.dp
-internal val EditorHeaderHorizontalInset = 12.dp
-internal val EditorHeaderVerticalInset = 4.dp
+internal val EditorHeaderMinHeight = HeaderActionSize
+internal val EditorHeaderMaxWidth = HeaderTitleMaxWidth
+internal val EditorHeaderHorizontalInset = HeaderPillHorizontalInset
+internal val EditorHeaderVerticalInset = HeaderPillVerticalInset
 
 internal class EditorChromeState {
     var top by mutableStateOf(true)
@@ -54,7 +53,7 @@ internal fun EditorControlPill(modifier: Modifier = Modifier, content: @Composab
         val tint = colors.surface.copy(alpha = if (colors.surface.luminance() < .5f) .46f else .36f)
         val face = if (source == null) modifier.glassFallback(colors, CircleShape, true) else
             modifier.sampleGlass(source, glassEffect(LocalMobile.current.settings.optString("themePreset"), source.capabilities),
-                CircleShape, tint, 4.dp, 9.dp).floatingGlassEdge(true)
+                CircleShape, tint, 4.dp, 9.dp).floatingGlassEdge()
         Surface(face, shape = CircleShape, color = Color.Transparent, contentColor = colors.onSurface, content = compactContent)
     } else AppSurface(modifier, shape = CircleShape, color = colors.surfaceContainer,
         border = BorderStroke(.5.dp, colors.outlineVariant), content = compactContent)
@@ -86,43 +85,22 @@ private fun editorDocumentDetailsStyle() = MaterialTheme.typography.bodySmall.co
     fontSize = 11.sp, lineHeight = 14.sp)
 
 @Composable
-internal fun editorDocumentPillHeight(title: String, details: String): Dp {
-    val measurer = rememberTextMeasurer()
-    // Fallback fonts can require more height than the requested lineHeight, especially for CJK.
-    val titleLine = measurer.measure(title, editorDocumentTitleStyle(), maxLines = 1, softWrap = false)
-    val detailsLine = measurer.measure(details, editorDocumentDetailsStyle(), maxLines = 1, softWrap = false)
-    val titleHeight = ceil(maxOf(titleLine.multiParagraph.height, titleLine.size.height.toFloat())).toInt()
-    val detailsHeight = ceil(maxOf(detailsLine.multiParagraph.height, detailsLine.size.height.toFloat())).toInt()
-    return with(LocalDensity.current) { (titleHeight + detailsHeight).toDp() } + EditorHeaderVerticalInset * 2
-}
-
-@Composable
-internal fun editorDocumentPillWidth(title: String, details: String, available: Dp): Dp {
-    val measurer = rememberTextMeasurer()
-    val titleWidth = measurer.measure(title, editorDocumentTitleStyle(), maxLines = 1, softWrap = false).size.width
-    val detailsWidth = measurer.measure(details, editorDocumentDetailsStyle(), maxLines = 1, softWrap = false).size.width
-    val contentWidth = with(LocalDensity.current) { maxOf(titleWidth, detailsWidth).toDp() } + EditorHeaderHorizontalInset * 2
-    return minOf(available.coerceAtLeast(0.dp),
-        contentWidth.coerceIn(80.dp, EditorHeaderMaxWidth))
-}
-
-@Composable
-internal fun EditorDocumentPill(title: String, details: String, modifier: Modifier, rename: () -> Unit) {
-    val titleStyle = editorDocumentTitleStyle()
-    val detailsStyle = editorDocumentDetailsStyle()
+internal fun EditorDocumentPill(title: String, details: String, maxWidth: Dp, modifier: Modifier, rename: () -> Unit) {
+    val typography = titlePillTypography(title, details, editorDocumentTitleStyle(), editorDocumentDetailsStyle(),
+        maxWidth = maxWidth)
+    val titleStyle = typography.title
+    val detailsStyle = typography.subtitle
     val density = LocalDensity.current
     val measurer = rememberTextMeasurer()
     val measured = remember(title, titleStyle, density) { measurer.measure(title, titleStyle, maxLines = 1, softWrap = false) }
-    val detailsMeasured = remember(details, detailsStyle, density) { measurer.measure(details, detailsStyle, maxLines = 1, softWrap = false) }
-    val titleHeight = with(density) { ceil(maxOf(measured.multiParagraph.height, measured.size.height.toFloat())).toInt().toDp() }
-    val detailsHeight = with(density) { ceil(maxOf(detailsMeasured.multiParagraph.height, detailsMeasured.size.height.toFloat())).toInt().toDp() }
     val reduced = LocalMotionDisabled.current
     val direction = if (LocalLayoutDirection.current == LayoutDirection.Rtl) 1 else -1
-    EditorControlPill(modifier.testTag("editor-document-pill")) {
+    EditorControlPill(modifier.width(typography.width).height(EditorHeaderMinHeight).testTag("editor-document-pill")) {
         Column(Modifier.fillMaxSize().clickable(onClickLabel = LocalMobile.current.t("编辑配置名称", "Edit configuration name"), onClick = rename)
             .padding(horizontal = EditorHeaderHorizontalInset, vertical = EditorHeaderVerticalInset),
             verticalArrangement = Arrangement.Center) {
-            BoxWithConstraints(Modifier.fillMaxWidth().heightIn(min = titleHeight).clipToBounds()) {
+            BoxWithConstraints(Modifier.fillMaxWidth().heightIn(min = typography.titleHeight).clipToBounds(),
+                propagateMinConstraints = true) {
                 val distance = (measured.size.width - constraints.maxWidth).coerceAtLeast(0).toFloat()
                 val offset = remember { Animatable(0f) }
                 var moving by remember(title, distance, reduced) { mutableStateOf(false) }
@@ -141,7 +119,7 @@ internal fun EditorDocumentPill(title: String, details: String, modifier: Modifi
                 else Text(title, Modifier.fillMaxWidth().testTag("editor-document-title"), maxLines = 1,
                     softWrap = false, overflow = TextOverflow.Ellipsis, style = titleStyle)
             }
-            Text(details, Modifier.fillMaxWidth().heightIn(min = detailsHeight).testTag("editor-document-details"), maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis,
+            Text(details, Modifier.fillMaxWidth().heightIn(min = typography.subtitleHeight).testTag("editor-document-details"), maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis,
                 style = detailsStyle, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }

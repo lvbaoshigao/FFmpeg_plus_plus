@@ -20,8 +20,8 @@ import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.unit.dp
 
-// Measure the native actions first. A single, slightly inset lens sits behind
-// the entire row. Its movement never changes hit boxes or popup anchors.
+// Measure the native actions first. A single lens follows the bounds of the
+// entire row. Its movement never changes hit boxes or popup anchors.
 @Composable
 internal fun HeaderCapsule(
     modifier: Modifier = Modifier,
@@ -80,13 +80,13 @@ internal fun HeaderCapsule(
         }
     }
     Box(modifier.then(observe)) {
-        Spacer(Modifier.matchParentSize().padding(2.dp).then(shell).floatingGlassEdge(source != null).drawWithCache {
+        Spacer(Modifier.matchParentSize().then(shell).floatingGlassEdge().drawWithCache {
             val radius = size.height.coerceAtLeast(1f)
             val corner = CornerRadius(size.minDimension / 2f)
             onDrawBehind {
                 val p = pressure.coerceIn(0f, 1f)
                 if (p > 0f && light.highlight > 0f) {
-                    val spot = point - Offset(2.dp.toPx(), 2.dp.toPx())
+                    val spot = point
                     val reflection = Brush.radialGradient(listOf(Color.White, Color.Transparent), spot, radius)
                     drawRoundRect(reflection, cornerRadius = corner,
                         alpha = (if (dark) .08f else .14f) * p * light.highlight)

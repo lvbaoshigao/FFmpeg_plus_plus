@@ -38,7 +38,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.graphics.graphicsLayer
@@ -409,7 +408,7 @@ internal fun Dock(app: MobileApp, tabs: List<MobileDestination>, source: GlassSo
         Modifier.sampleGlass(source, effect, shape, colors.surface.copy(alpha = alpha), blur, 12.dp)
     } else if (glass) Modifier.glassFallback(colors, shape, liquid)
     else Modifier.background(colors.surfaceContainer, shape)
-    val shell = if (glass) Modifier.padding(4.dp).shadow(3.dp, shape, clip = false)
+    val shell = if (glass) Modifier.padding(4.dp)
         .border(1.dp, glassRim(colors.surface, colors.primary), shape) else Modifier
     val bar = modifier.then(shell).then(surface).clip(shape).selectableGroup().padding(2.dp)
     Column(bar.verticalScroll(rememberScrollState()), horizontalAlignment = Alignment.CenterHorizontally,

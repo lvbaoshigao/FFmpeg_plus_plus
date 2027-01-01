@@ -116,6 +116,17 @@ class PluginCardsTest {
 
     private fun assertCompactMarketControls() {
         val heading = textLayout(compose.onNodeWithText("插件市场").assertIsDisplayed())
+        if (compose.onAllNodesWithTag("page-title-pill").fetchSemanticsNodes().isNotEmpty()) {
+            val pill = compose.onNodeWithTag("page-title-pill").assertHeightIsEqualTo(40.dp)
+                .fetchSemanticsNode().boundsInRoot
+            assertTrue("The market heading must remain a long pill", pill.width > pill.height)
+            assertTrue("The market title must leave space for the fixed actions",
+                pill.width <= with(compose.density) { 180.dp.toPx() } + 1f)
+            val title = compose.onNodeWithText("插件市场", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+            val inset = with(compose.density) { 12.dp.toPx() }
+            assertEquals("The market heading must keep the shared left inset", inset, title.left - pill.left, 1f)
+            assertEquals("The market heading must keep the shared right inset", inset, pill.right - title.right, 1f)
+        }
         assertEquals("The market heading stays on one line", 1, heading.lineCount)
         assertFalse("Actions must leave room for the complete market heading", heading.isLineEllipsized(0))
         val filter = compose.onNodeWithTag("market-source-filter").assertIsDisplayed().fetchSemanticsNode().boundsInRoot

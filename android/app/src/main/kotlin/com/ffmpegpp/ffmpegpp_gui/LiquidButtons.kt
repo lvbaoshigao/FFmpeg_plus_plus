@@ -205,7 +205,7 @@ internal fun LiquidIconButton(
     content: @Composable () -> Unit,
 ) {
     val source = remember { MutableInteractionSource() }
-    val target = modifier.size(40.dp)
+    val target = modifier.size(HeaderActionSize)
     val compactIcon: @Composable () -> Unit = { Box(Modifier.size(20.dp), contentAlignment = Alignment.Center) { content() } }
     if (LocalStyle.current != Appearance.Glass) {
         val face = target.monetPress(source, enabled)

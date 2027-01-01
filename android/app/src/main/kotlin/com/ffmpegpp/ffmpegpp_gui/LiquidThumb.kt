@@ -15,7 +15,6 @@ import androidx.compose.material3.Switch
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -64,7 +63,7 @@ internal fun LiquidThumb(
         Color.White.copy(alpha = .28f), 1.dp, 4.dp, transform) else Modifier.graphicsLayer(transform)
     val white = if (enabled) Color.White else colors.surfaceVariant
     val base = lerp(white, colors.primary, .08f)
-    Box(modifier.then(glass).shadow(2.dp, CircleShape, clip = false)
+    Box(modifier.then(glass)
         .drawWithCache {
             val outline = CircleShape.createOutline(size, layoutDirection, this)
             onDrawBehind {
@@ -78,7 +77,7 @@ internal fun LiquidThumb(
         }
         .border(1.dp, Brush.verticalGradient(listOf(
             Color.White.copy(alpha = (.6f * light.edge).coerceAtMost(1f)),
-            colors.onSurface.copy(alpha = .12f * light.edge),
+            Color.White.copy(alpha = .18f * light.edge),
         )), CircleShape))
 }
 

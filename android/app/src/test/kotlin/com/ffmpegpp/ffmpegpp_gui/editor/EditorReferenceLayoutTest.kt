@@ -75,7 +75,9 @@ class EditorReferenceLayoutTest {
         val layout = layouts.single()
         val bounds = node.fetchSemanticsNode().boundsInRoot
         if (tag == "editor-document-title")
-            assertTrue("Document title must retain a readable base font", layout.layoutInput.style.fontSize.value >= 14f)
+            assertTrue("Long document titles must retain the readable marquee size",
+                with(layout.layoutInput.density) { layout.layoutInput.style.fontSize.toPx() } >=
+                    with(compose.density) { 10.dp.toPx() } - .5f)
         assertEquals("$tag must remain on one line", 1, layout.lineCount)
         // A long single-line title may exceed maxLines before horizontal ellipsis is applied.
         assertTrue("$tag has clipped text height", layout.multiParagraph.height <= layout.size.height + .5f)
@@ -88,8 +90,9 @@ class EditorReferenceLayoutTest {
 
     private fun assertHeader() {
         val pill = compose.onNodeWithTag("editor-document-pill").fetchSemanticsNode().boundsInRoot
+        assertTrue("Document information must remain a long pill", pill.width > pill.height)
         assertTrue("Document information must leave space for surrounding actions",
-            pill.width <= with(compose.density) { EditorHeaderMaxWidth.toPx() } + .5f)
+            pill.width <= with(compose.density) { 180.dp.toPx() } + .5f)
         val actionGap = with(compose.density) { 3.dp.toPx() }
         val screenInset = with(compose.density) { 4.dp.toPx() }
         for (label in listOf("返回", "保存")) {
@@ -98,6 +101,9 @@ class EditorReferenceLayoutTest {
             // are clipped inside the circular Surface rim by a raster pixel.
             val action = compose.onNodeWithTag("editor-header-action-$label").fetchSemanticsNode().boundsInRoot
             assertEquals("$label must remain circular", action.width, action.height, 1f)
+            assertEquals("$label must retain the fixed circular action size",
+                with(compose.density) { 40.dp.toPx() }, action.width, 1f)
+            assertEquals("Document pill must have the same height as $label", action.height, pill.height, 1f)
             assertEquals("Header actions must share the document's vertical centre", action.center.y, pill.center.y, 1f)
             assertTrue("Header actions must remain readable", action.height >= with(compose.density) { 40.dp.toPx() } - 1f)
             if (label == "返回") {
@@ -109,21 +115,17 @@ class EditorReferenceLayoutTest {
             }
         }
         val title = assertTextFullyVisible("editor-document-title", allowHorizontalOverflow = true)
-        val details = assertTextFullyVisible("editor-document-details")
+        val details = assertTextFullyVisible("editor-document-details", allowHorizontalOverflow = true)
         assertEquals(title.left, details.left, .5f)
-        val horizontalInset = with(compose.density) { EditorHeaderHorizontalInset.toPx() }
+        val horizontalInset = with(compose.density) { 12.dp.toPx() }
         assertEquals(horizontalInset, title.left - pill.left, .5f)
         assertTrue(title.right <= pill.right - horizontalInset + .5f)
         assertEquals(title.top - pill.top, pill.bottom - details.bottom, 2f)
         val verticalInset = with(compose.density) { EditorHeaderVerticalInset.toPx() }
         assertTrue(title.top - pill.top >= verticalInset - .5f)
         assertTrue(pill.bottom - details.bottom >= verticalInset - .5f)
-        val expectedHeight = maxOf(with(compose.density) {
-            EditorHeaderMinHeight.toPx()
-        },
-            title.height + details.height + verticalInset * 2)
-        assertEquals("Header height must retain both complete text lines and scaled insets",
-            expectedHeight, pill.height, 1f)
+        assertEquals("Header frame must stay fixed while its text scales",
+            with(compose.density) { 40.dp.toPx() }, pill.height, 1f)
     }
 
     private fun assertSearchWidth() {

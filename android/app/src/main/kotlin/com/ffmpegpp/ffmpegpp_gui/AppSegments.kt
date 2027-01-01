@@ -40,7 +40,8 @@ internal fun AppSegments(labels: List<String>, selectedIndex: Int, onSelect: (In
             else track.background(colors.surfaceVariant, CircleShape)) {
             Box(Modifier.fillMaxWidth(1f / labels.size).fillMaxHeight().graphicsLayer {
                 translationX = size.width * position * direction
-            }.padding(1.5.dp).shadow(1.dp, CircleShape).background(selection, CircleShape))
+            }.padding(1.5.dp).then(if (glass) Modifier else Modifier.shadow(1.dp, CircleShape))
+                .background(selection, CircleShape))
         }
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             labels.forEachIndexed { index, label ->

@@ -79,7 +79,7 @@ fun SettingsPage(app: MobileApp) {
     }
     BackHandler(enabled = page != null || searching || search.isNotEmpty(), onBack = ::back)
     val glass = LocalStyle.current == Appearance.Glass
-    val margin = 6.dp
+    val margin = 10.dp
     SettingsViewport(header = {
         if (page != null) PageHeader(app.t(page.zh, page.en), onBack = ::back)
         else SearchablePageHeader(app.t("设置", "Settings"), subtitle = null,
@@ -116,7 +116,7 @@ fun SettingsPage(app: MobileApp) {
                             Text(app.t(group.zh, group.en), Modifier.padding(horizontal = 4.dp).semantics { heading() },
                                 color = MaterialTheme.colorScheme.primary,
                                 style = MaterialTheme.typography.titleSmall.copy(fontSize = 12.sp, lineHeight = 16.sp))
-                            Panel(contentPadding = groupPadding) {
+                            Panel(Modifier.testTag("settings-group-card"), contentPadding = groupPadding) {
                                 Column {
                                     settingDestinations.filter { it.group == group }.forEachIndexed { index, entry ->
                                         if (index != 0) HorizontalDivider(

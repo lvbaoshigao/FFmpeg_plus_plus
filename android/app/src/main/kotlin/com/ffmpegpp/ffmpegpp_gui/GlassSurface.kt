@@ -9,7 +9,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithCache
-import androidx.compose.ui.draw.shadow
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
@@ -87,8 +86,9 @@ internal fun glassRim(surface: Color, accent: Color): Brush {
         val alpha = (if (dark) .09f else .34f) + strength * light.highlight * (if (dark) .22f else .58f)
         return Color.White.copy(alpha = (alpha * light.edge).coerceAtMost(1f))
     }
-    val dim = lerp(surface, accent, .48f).copy(alpha = .12f * light.edge)
-    val shade = if (dark) dim else lerp(accent, Color.Black, .56f).copy(alpha = .19f * light.edge)
+    val dim = if (dark) lerp(surface, accent, .48f).copy(alpha = .12f * light.edge)
+        else Color.White.copy(alpha = .14f * light.edge)
+    val shade = if (dark) dim else Color.White.copy(alpha = .28f * light.edge)
     return Brush.linearGradient(0f to edge(1f - light.position), .26f to shade,
         .46f to dim, .7f to edge(light.position), 1f to shade)
 }
@@ -120,35 +120,25 @@ internal fun Modifier.glassChoiceFace(shape: Shape, active: Boolean, enabled: Bo
     }.border(if (active) 1.5.dp else .5.dp, edge, shape)
 }
 
-// A grazing light forms two bright arcs on opposite sides of the lens. Keep
-// the central area clear. Software Canvas lacks elevation shadows, so use a
-// small stack of feathered contact strokes outside the silhouette there.
+// A grazing light forms two bright arcs on opposite sides of the lens. The
+// silhouette uses reflected light, without a second dark elevation/contact ring.
 @Composable
-internal fun Modifier.floatingGlassEdge(accelerated: Boolean): Modifier {
+internal fun Modifier.floatingGlassEdge(): Modifier {
     val colors = MaterialTheme.colorScheme
     val light = LocalGlassLighting.current
     val dark = colors.surface.luminance() < .5f
-    val shade = if (dark) Color.Black else colors.onSurface
-    val outer = if (!accelerated) this else shadow(3.dp, CircleShape, clip = false,
-        spotColor = shade.copy(alpha = .18f))
-    return outer.drawWithCache {
+    return drawWithCache {
         val width = .85.dp.toPx()
         val line = Stroke(width)
         val inset = Offset(width / 2f, width / 2f)
         val bounds = Size(size.width - width, size.height - width)
         val corner = CornerRadius(bounds.minDimension.coerceAtLeast(0f) / 2f)
-        val offset = Offset(0f, 2.dp.toPx())
-        val shadow = if (accelerated) emptyList() else List(3) { Stroke(2f * (it + 1).dp.toPx()) }
         val glint = light.highlight * light.edge * (if (dark) .28f else .62f)
         val start = Color.White.copy(alpha = (glint * (1f - light.position * .62f)).coerceAtMost(1f))
         val end = Color.White.copy(alpha = (glint * (.38f + light.position * .62f)).coerceAtMost(1f))
-        val dim = colors.onSurface.copy(alpha = .12f * light.edge)
+        val dim = Color.White.copy(alpha = (if (dark) .12f else .14f) * light.edge)
         val rim = Brush.linearGradient(0f to start, .30f to end, .58f to dim, .93f to start, 1f to end)
         onDrawWithContent {
-            if (bounds.minDimension > 0f) shadow.forEachIndexed { i, stroke ->
-                drawRoundRect(shade, offset, size, corner,
-                    alpha = (3 - i) * (if (dark) .007f else .003f), style = stroke)
-            }
             drawContent()
             if (bounds.minDimension > 0f) {
                 drawRoundRect(rim, inset, bounds, corner, style = line)

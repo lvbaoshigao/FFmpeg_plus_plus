@@ -42,6 +42,8 @@ import androidx.compose.ui.semantics.progressBarRangeInfo
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.Dp
@@ -59,24 +61,32 @@ fun PageHeader(title: String, subtitle: String? = null, onBack: (() -> Unit)? = 
         verticalAlignment = Alignment.CenterVertically) {
         if (onBack != null) LiquidIconButton(
             onClick = onBack, tonal = LocalStyle.current == Appearance.Glass,
-            modifier = if (LocalStyle.current == Appearance.Glass) Modifier.size(40.dp) else
-                Modifier.size(40.dp).background(MaterialTheme.colorScheme.surfaceContainer.copy(alpha = .78f), CircleShape),
+            modifier = if (LocalStyle.current == Appearance.Glass) Modifier.size(HeaderActionSize) else
+                Modifier.size(HeaderActionSize).background(MaterialTheme.colorScheme.surfaceContainer.copy(alpha = .78f), CircleShape),
         ) {
             Icon(Icons.AutoMirrored.Rounded.ArrowBack, app.t("返回", "Back"), Modifier.size(20.dp))
         }
-        Box(Modifier.weight(1f).padding(start = if (onBack != null) 3.dp else 0.dp, end = 2.dp)) {
+        BoxWithConstraints(Modifier.weight(1f).padding(start = if (onBack != null) 3.dp else 0.dp, end = 2.dp)) {
+            val titleStyle = MaterialTheme.typography.titleLarge.copy(fontSize = 16.sp, lineHeight = 20.sp)
+            val subtitleStyle = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp, lineHeight = 16.sp)
+            val fitted = if (glass) titlePillTypography(title, subtitle, titleStyle, subtitleStyle, maxWidth) else null
             @Composable fun Labels(modifier: Modifier) {
                 Column(modifier, verticalArrangement = Arrangement.Center) {
-                    Text(title, Modifier.semantics { heading() }, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis,
-                        style = MaterialTheme.typography.titleLarge.copy(fontSize = 16.sp, lineHeight = 20.sp))
-                    if (!subtitle.isNullOrBlank()) Text(subtitle, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp, lineHeight = 16.sp),
+                    val textModifier = if (glass) Modifier.fillMaxWidth() else Modifier
+                    Text(title, textModifier.heightIn(min = fitted?.titleHeight ?: 0.dp).semantics { heading() },
+                        maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis,
+                        textAlign = if (glass) TextAlign.Center else TextAlign.Start, style = fitted?.title ?: titleStyle)
+                    if (!subtitle.isNullOrBlank()) Text(subtitle,
+                        textModifier.heightIn(min = fitted?.subtitleHeight ?: 0.dp),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        textAlign = if (glass) TextAlign.Center else TextAlign.Start,
+                        style = fitted?.subtitle ?: subtitleStyle,
                         maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
                 }
             }
-            if (glass) HeaderCapsule {
-                Labels(Modifier.widthIn(max = 220.dp).defaultMinSize(minHeight = 40.dp)
-                    .padding(horizontal = 10.dp, vertical = 6.dp))
+            if (glass) HeaderCapsule(Modifier.testTag("page-title-pill")) {
+                Labels(Modifier.width(checkNotNull(fitted).width).height(HeaderActionSize)
+                    .padding(horizontal = HeaderPillHorizontalInset, vertical = HeaderPillVerticalInset))
             } else Labels(Modifier)
         }
         if (actions != null) HeaderCapsule(actions = actions)
@@ -212,7 +222,7 @@ fun GlassDropdownMenu(
         if (glass) {
             val shape = MaterialTheme.shapes.medium
             DropdownMenu(expanded, onDismissRequest, modifier.glassWindow(shape, animateIn = false),
-                shape = shape, containerColor = Color.Transparent, shadowElevation = 8.dp, content = content)
+                shape = shape, containerColor = Color.Transparent, shadowElevation = 0.dp, content = content)
         } else DropdownMenu(expanded, onDismissRequest, modifier, shape = RoundedCornerShape(16.dp),
             containerColor = MaterialTheme.colorScheme.surfaceContainerHigh, content = content)
     }

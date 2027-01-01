@@ -119,7 +119,7 @@ fun EditorPage(app: MobileApp) {
     val documentName = s.graph.document().optString("name").ifBlank { item.name }
     val documentDetails = s.t("${s.graph.nodes.size} 个节点", "${s.graph.nodes.size} nodes") + " · " +
         item.info.optLong("size").takeIf { it > 0 }?.let { android.text.format.Formatter.formatShortFileSize(app.context, it) }.orEmpty().ifBlank { "—" }
-    val toolbarHeight = maxOf(EditorHeaderMinHeight, editorDocumentPillHeight(documentName, documentDetails))
+    val toolbarHeight = EditorHeaderMinHeight
     LaunchedEffect(chrome.zoomPulse) {
         if (chrome.zoomPulse > 0) {
             kotlinx.coroutines.delay(1400)
@@ -139,8 +139,8 @@ fun EditorPage(app: MobileApp) {
         val showAi = app.settings.optBoolean("aiEnabled", false) &&
             maxWidth - 8.dp - EditorHeaderMinHeight * 3 - 12.dp >= 112.dp
         val headerActions = if (showAi) 3 else 2
-        val titleWidth = editorDocumentPillWidth(documentName, documentDetails,
-            (maxWidth - 8.dp - EditorHeaderMinHeight * headerActions - 3.dp * (headerActions + 1)).coerceAtLeast(0.dp))
+        val titleWidth = (maxWidth - 8.dp - EditorHeaderMinHeight * headerActions -
+            3.dp * (headerActions + 1)).coerceAtLeast(0.dp)
         val controlsWidth = if (panel == null || bottomPanel) maxWidth - 16.dp else maxWidth - panelWidth - 16.dp
         Box(Modifier.fillMaxWidth().height(canvasHeight)) {
             Row(Modifier.fillMaxSize()) {
@@ -161,8 +161,8 @@ fun EditorPage(app: MobileApp) {
             if (chrome.top) Row(Modifier.align(Alignment.TopCenter).fillMaxWidth().padding(4.dp),
                 horizontalArrangement = Arrangement.spacedBy(3.dp), verticalAlignment = Alignment.CenterVertically) {
                 EditorRoundAction(NativePillIcon.ArrowLeft, s.t("返回", "Back"), EditorHeaderMinHeight, ::back)
-                EditorDocumentPill(documentName, documentDetails,
-                    Modifier.width(titleWidth).height(toolbarHeight), { renaming = true })
+                EditorDocumentPill(documentName, documentDetails, titleWidth,
+                    Modifier, { renaming = true })
                 Spacer(Modifier.weight(1f))
                 if (showAi)
                     EditorRoundAction(NativePillIcon.Robot, s.t("AI 助手", "AI assistant"), EditorHeaderMinHeight) { app.go("chat") }

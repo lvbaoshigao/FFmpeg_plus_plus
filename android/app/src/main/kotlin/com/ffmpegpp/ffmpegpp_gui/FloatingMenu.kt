@@ -256,7 +256,6 @@ internal fun FloatingMenuLayer(source: GlassSource?) {
                 alpha = (t * 8f).coerceIn(0f, 1f)
                 shape = animatedShape(t)
                 clip = true
-                shadowElevation = 14.dp.toPx()
             }
             val surface = if (source == null) Modifier.graphicsLayer(transform).glassFallback(colors, corner, !frosted)
             else Modifier.sampleGlass(source, glassEffect(if (frosted) "frosted" else "liquidGlass", source.capabilities),
