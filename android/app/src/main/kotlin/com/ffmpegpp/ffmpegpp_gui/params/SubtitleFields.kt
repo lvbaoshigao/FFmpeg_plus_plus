@@ -12,6 +12,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
@@ -52,9 +53,11 @@ internal fun ParamForm.SubtitleFields() {
     }
     StringField("font_name", "字体名称", "Font family")
     val fonts = listOf("Arial", "Roboto", "Noto Sans", "Noto Sans CJK SC", "serif", "monospace")
-    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        fonts.forEach { label -> AppFilterChip(font == label, { set("font_name", label) }, { Text(label) },
-            Modifier.heightIn(min = 48.dp)) }
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        fonts.forEach { label -> AppFilterChip(font == label, { set("font_name", label) }, {
+            Text(label, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis,
+                style = MaterialTheme.typography.labelLarge.copy(fontSize = 12.sp, lineHeight = 14.sp))
+        }, Modifier.heightIn(min = 24.dp)) }
     }
     NumberField("font_size", "字号", "Font size", 12, 72, integer = true, step = 1.0)
     NumberField("outline_width", "描边宽度", "Outline width", 0, 8, integer = true, step = 1.0)

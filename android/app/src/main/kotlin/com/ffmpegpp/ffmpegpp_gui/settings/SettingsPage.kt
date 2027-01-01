@@ -20,6 +20,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.onSizeChanged
@@ -33,7 +34,11 @@ import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.kyant.backdrop.backdrops.layerBackdrop
+import com.kyant.backdrop.drawPlainBackdrop
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
@@ -74,46 +79,48 @@ fun SettingsPage(app: MobileApp) {
     }
     BackHandler(enabled = page != null || searching || search.isNotEmpty(), onBack = ::back)
     val glass = LocalStyle.current == Appearance.Glass
-    val margin = 12.dp
-    Column(Modifier.fillMaxSize().imePadding(), horizontalAlignment = Alignment.CenterHorizontally) {
+    val margin = 6.dp
+    SettingsViewport(header = {
+        if (page != null) PageHeader(app.t(page.zh, page.en), onBack = ::back)
+        else SearchablePageHeader(app.t("设置", "Settings"), subtitle = null,
+            label = app.t("搜索设置", "Search settings"), query = search, update = { value ->
+                search = value.take(128)
+                results.requestScrollToItem(0)
+            }, searching = searching, open = { searching = true }, close = ::closeSearch, focus = searchFocus,
+            fieldWidth = 760.dp, fieldInset = margin,
+        ) {}
+    }) { headerInset ->
         if (page != null) {
-            PageHeader(app.t(page.zh, page.en), onBack = ::back)
             key(page.id) {
                 if (page.id == "about") {
-                    AboutContent(app, Modifier.weight(1f))
+                    AboutContent(app, Modifier.fillMaxSize(), headerInset)
                 } else {
-                    LazyColumn(Modifier.widthIn(max = 760.dp).fillMaxWidth().weight(1f),
-                        contentPadding = workspaceListPadding(horizontal = margin, top = 6.dp, bottom = margin)) {
+                    LazyColumn(Modifier.widthIn(max = 760.dp).fillMaxSize().testTag("settings-detail-content"),
+                        contentPadding = workspaceListPadding(horizontal = margin, top = headerInset + 3.dp, bottom = margin)) {
                         item(page.id) {
-                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) { SettingsDetail(app, page.id) }
+                            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) { SettingsDetail(app, page.id) }
                         }
                     }
                 }
             }
         } else {
-            SearchablePageHeader(app.t("设置", "Settings"), subtitle = null,
-                label = app.t("搜索设置", "Search settings"), query = search, update = { value ->
-                    search = value.take(128)
-                    results.requestScrollToItem(0)
-                }, searching = searching, open = { searching = true }, close = ::closeSearch, focus = searchFocus,
-                fieldWidth = 760.dp, fieldInset = margin,
-            ) {}
             val colors = MaterialTheme.colorScheme
-            val groupPadding = PaddingValues(horizontal = 14.dp, vertical = 4.dp)
-            LazyColumn(Modifier.widthIn(max = 760.dp).fillMaxWidth().weight(1f),
+            val groupPadding = PaddingValues(horizontal = 7.dp, vertical = 2.dp)
+            LazyColumn(Modifier.widthIn(max = 760.dp).fillMaxSize().testTag("settings-list"),
                 state = if (query.empty) list else results,
-                contentPadding = workspaceListPadding(horizontal = margin, top = 6.dp, bottom = margin),
-                verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                contentPadding = workspaceListPadding(horizontal = margin, top = headerInset + 3.dp, bottom = margin),
+                verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 if (query.empty) {
                     items(SettingsGroup.entries, key = { it.name }) { group ->
-                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            Text(app.t(group.zh, group.en), Modifier.padding(horizontal = 8.dp).semantics { heading() },
-                                color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.titleSmall)
+                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(app.t(group.zh, group.en), Modifier.padding(horizontal = 4.dp).semantics { heading() },
+                                color = MaterialTheme.colorScheme.primary,
+                                style = MaterialTheme.typography.titleSmall.copy(fontSize = 11.sp, lineHeight = 14.sp))
                             Panel(contentPadding = groupPadding) {
                                 Column {
                                     settingDestinations.filter { it.group == group }.forEachIndexed { index, entry ->
                                         if (index != 0) HorizontalDivider(
-                                            modifier = Modifier.padding(start = 44.dp),
+                                            modifier = Modifier.padding(start = 26.dp),
                                             color = colors.outlineVariant.copy(alpha = if (glass) .65f else .48f),
                                         )
                                         DestinationRow(app, entry, query, null) { open(entry.id) }
@@ -141,8 +148,43 @@ fun SettingsPage(app: MobileApp) {
     }
 }
 
+/** Keep the scroll viewport behind the floating glass controls. Padding belongs
+ * to the list's first item, so it scrolls away instead of clipping every card. */
 @Composable
-private fun AboutContent(app: MobileApp, modifier: Modifier = Modifier) {
+private fun SettingsViewport(
+    header: @Composable () -> Unit,
+    content: @Composable (headerInset: Dp) -> Unit,
+) {
+    if (LocalStyle.current != Appearance.Glass) {
+        Column(Modifier.fillMaxSize().imePadding(), horizontalAlignment = Alignment.CenterHorizontally) {
+            header()
+            Box(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.TopCenter) { content(0.dp) }
+        }
+        return
+    }
+    val density = LocalDensity.current
+    var headerHeight by remember { mutableStateOf(28.dp) }
+    val wallpaper = currentGlassSource()
+    // Cards continue to sample wallpaper. Only this toolbar samples the composed
+    // scrolling content, and its own lens is outside the recorded content layer.
+    val contentBackdrop = if (wallpaper != null) rememberWorkspaceSource(wallpaper.capabilities) else null
+    Box(Modifier.fillMaxSize().imePadding()) {
+        Box(Modifier.matchParentSize().then(
+            if (contentBackdrop != null && wallpaper != null) Modifier.layerBackdrop(contentBackdrop.layer)
+                // Record the same wallpaper pixels behind transparent card gaps.
+                // Sampling its existing layer preserves safe-area and image-crop coordinates.
+                .drawPlainBackdrop(backdrop = wallpaper.layer, shape = { RectangleShape }, effects = {})
+            else Modifier,
+        ), contentAlignment = Alignment.TopCenter) { content(headerHeight) }
+        CompositionLocalProvider(LocalGlassBackdrop provides contentBackdrop) {
+            Column(Modifier.align(Alignment.TopCenter).fillMaxWidth().testTag("settings-floating-header")
+                .onSizeChanged { headerHeight = with(density) { it.height.toDp() } }) { header() }
+        }
+    }
+}
+
+@Composable
+private fun AboutContent(app: MobileApp, modifier: Modifier = Modifier, headerInset: Dp = 0.dp) {
     val list = rememberLazyListState()
     val density = LocalDensity.current
     var brandHeight by remember { mutableIntStateOf(with(density) { 124.dp.roundToPx() }) }
@@ -151,7 +193,7 @@ private fun AboutContent(app: MobileApp, modifier: Modifier = Modifier) {
         list.firstVisibleItemIndex > 0 || list.firstVisibleItemScrollOffset >= brandHeight * .5f
     } }
     BoxWithConstraints(modifier.widthIn(max = 760.dp).fillMaxWidth()) {
-        val padding = workspaceListPadding(horizontal = 12.dp, top = 0.dp, bottom = 12.dp)
+        val padding = workspaceListPadding(horizontal = 12.dp, top = headerInset, bottom = 12.dp)
         val minimumCardsHeight = (maxHeight - padding.calculateBottomPadding()).coerceAtLeast(0.dp)
         LazyColumn(Modifier.fillMaxSize().testTag("about-cards"), state = list,
             contentPadding = padding,
@@ -162,16 +204,18 @@ private fun AboutContent(app: MobileApp, modifier: Modifier = Modifier) {
                 Column(Modifier.heightIn(min = minimumCardsHeight), verticalArrangement = Arrangement.spacedBy(8.dp)) { AboutSettings(app) }
             }
         }
-        AboutBrand(app, Modifier.align(Alignment.TopCenter).onSizeChanged { brandHeight = it.height }
-            .graphicsLayer {
-                val progress = if (list.firstVisibleItemIndex > 0) 1f
-                    else (list.firstVisibleItemScrollOffset.toFloat() / brandHeight.coerceAtLeast(1)).coerceIn(0f, 1f)
-                // Finish fading before the rising card reaches the brand text.
-                val fade = (progress * 2f).coerceAtMost(1f)
-                alpha = 1f - fade
-                scaleX = if (reducedMotion) 1f else 1f - .25f * fade
-                scaleY = scaleX
-            }.then(if (collapsed) Modifier.clearAndSetSemantics { } else Modifier))
+        Box(Modifier.align(Alignment.TopCenter).padding(top = headerInset)) {
+            AboutBrand(app, Modifier.onSizeChanged { brandHeight = it.height }
+                .graphicsLayer {
+                    val progress = if (list.firstVisibleItemIndex > 0) 1f
+                        else (list.firstVisibleItemScrollOffset.toFloat() / brandHeight.coerceAtLeast(1)).coerceIn(0f, 1f)
+                    // Finish fading before the rising card reaches the brand text.
+                    val fade = (progress * 2f).coerceAtMost(1f)
+                    alpha = 1f - fade
+                    scaleX = if (reducedMotion) 1f else 1f - .25f * fade
+                    scaleY = scaleX
+                }.then(if (collapsed) Modifier.clearAndSetSemantics { } else Modifier))
+        }
     }
 }
 
@@ -210,19 +254,21 @@ private fun DestinationRow(app: MobileApp, entry: SettingDestination, query: Set
         if (match != null) for (range in query.highlights(text)) addStyle(mark, range.first, range.last + 1)
     }
     val glass = LocalStyle.current == Appearance.Glass
-    Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).settingAction(open).padding(vertical = 4.dp),
-        horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+    val titleStyle = MaterialTheme.typography.bodyLarge.copy(fontSize = 14.sp, lineHeight = 18.sp)
+    val summaryStyle = MaterialTheme.typography.bodySmall.copy(fontSize = 11.sp, lineHeight = 14.sp)
+    Row(Modifier.fillMaxWidth().heightIn(min = 36.dp).settingAction(open).padding(vertical = 2.dp),
+        horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
         if (glass) {
-            Box(Modifier.size(32.dp).background(colors.primary.copy(alpha = .10f), MaterialTheme.shapes.small),
+            Box(Modifier.size(20.dp).background(colors.primary.copy(alpha = .10f), MaterialTheme.shapes.small),
                 contentAlignment = Alignment.Center) {
-                Icon(icon, null, Modifier.size(19.dp), tint = colors.primary)
+                Icon(icon, null, Modifier.size(14.dp), tint = colors.primary)
             }
-        } else Icon(icon, null, tint = colors.primary)
+        } else Icon(icon, null, Modifier.size(14.dp), tint = colors.primary)
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
             if (match != null) Text(highlight(app.t(entry.group.zh, entry.group.en)),
-                style = MaterialTheme.typography.labelMedium, color = colors.primary,
+                style = summaryStyle, color = colors.primary,
                 maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
-            Text(highlight(app.t(entry.zh, entry.en)), style = MaterialTheme.typography.bodyLarge,
+            Text(highlight(app.t(entry.zh, entry.en)), style = titleStyle,
                 maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
             val hint = match?.summary ?: when (entry.id) {
                 "about" -> BuildConfig.VERSION_NAME
@@ -234,15 +280,15 @@ private fun DestinationRow(app: MobileApp, entry: SettingDestination, query: Set
                 }
                 else -> app.t(entry.summaryZh, entry.summaryEn)
             }
-            Text(highlight(hint), color = colors.onSurfaceVariant, style = MaterialTheme.typography.bodySmall,
+            Text(highlight(hint), color = colors.onSurfaceVariant, style = summaryStyle,
                 maxLines = 2, overflow = TextOverflow.Ellipsis)
             if (match != null) {
                 val evidence = query.evidence(match)
                 if (evidence.isNotEmpty()) Text(highlight(evidence.joinToString(" · ")),
-                    style = MaterialTheme.typography.bodySmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    style = summaryStyle, maxLines = 2, overflow = TextOverflow.Ellipsis)
             }
         }
-        Icon(Icons.Rounded.ChevronRight, null, tint = colors.onSurfaceVariant)
+        Icon(Icons.Rounded.ChevronRight, null, Modifier.size(14.dp), tint = colors.onSurfaceVariant)
     }
 }
 

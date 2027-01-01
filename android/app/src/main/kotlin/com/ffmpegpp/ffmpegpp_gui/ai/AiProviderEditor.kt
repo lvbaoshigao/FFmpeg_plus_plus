@@ -121,7 +121,8 @@ private fun AiDiscoveredModels(app: MobileApp, ids: List<String>, close: () -> U
                     LazyColumn(Modifier.weight(1f)) {
                         if (scrollHeader) item { Header() }
                         item(key = 0) {
-                            AppTextField(query, { query = it }, label = { Text(app.t("按 ID 搜索", "Search model IDs")) }, singleLine = true,
+                            AppTextField(query, { query = it }, label = { Text(app.t("按 ID 搜索", "Search model IDs")) }, singleLine = true, compact = true,
+                                compactLabel = app.t("按 ID 搜索", "Search model IDs"),
                                 modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp))
                             FlowRow(Modifier.fillMaxWidth().padding(horizontal = 8.dp)) {
                                 TextButton({ selected = selected + shown }) { Text(app.t("全选匹配项", "Select matches")) }
@@ -147,7 +148,7 @@ private fun AiDiscoveredModels(app: MobileApp, ids: List<String>, close: () -> U
 private fun AiBottomAction(app: MobileApp, label: String, enabled: Boolean, action: () -> Unit) {
     Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
         horizontalArrangement = if (app.settings.optString("mobileBottomActionSide", "right") == "left") Arrangement.Start else Arrangement.End) {
-        LiquidPrimaryButton(action, enabled = enabled, modifier = Modifier.heightIn(min = 48.dp)) { Text(label) }
+        LiquidPrimaryButton(action, enabled = enabled, modifier = Modifier.heightIn(min = 26.dp)) { Text(label) }
     }
 }
 

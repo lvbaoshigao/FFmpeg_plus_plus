@@ -52,9 +52,9 @@ internal fun HeaderCapsule(
     val transform: GraphicsLayerScope.() -> Unit = {
         val p = pressure
         val lateral = (point.x / size.width.coerceAtLeast(1f) - .5f).coerceIn(-.5f, .5f)
-        translationX = lateral * 5.dp.toPx() * p
+        translationX = lateral * 2.5.dp.toPx() * p
         scaleX = if (kotlin.math.abs(size.width - size.height) < 1f) 1f + .075f * p
-            else 1f + p * (6.dp.toPx() / size.width.coerceAtLeast(1f)).coerceAtMost(.09f)
+            else 1f + p * (3.dp.toPx() / size.width.coerceAtLeast(1f)).coerceAtMost(.09f)
         scaleY = 1f + .075f * p
     }
     val shell = if (source == null) Modifier.graphicsLayer(transform).glassFallback(colors, CircleShape, liquid) else {
@@ -80,13 +80,13 @@ internal fun HeaderCapsule(
         }
     }
     Box(modifier.then(observe)) {
-        Spacer(Modifier.matchParentSize().padding(4.dp).then(shell).floatingGlassEdge(source != null).drawWithCache {
+        Spacer(Modifier.matchParentSize().padding(2.dp).then(shell).floatingGlassEdge(source != null).drawWithCache {
             val radius = size.height.coerceAtLeast(1f)
             val corner = CornerRadius(size.minDimension / 2f)
             onDrawBehind {
                 val p = pressure.coerceIn(0f, 1f)
                 if (p > 0f && light.highlight > 0f) {
-                    val spot = point - Offset(4.dp.toPx(), 4.dp.toPx())
+                    val spot = point - Offset(2.dp.toPx(), 2.dp.toPx())
                     val reflection = Brush.radialGradient(listOf(Color.White, Color.Transparent), spot, radius)
                     drawRoundRect(reflection, cornerRadius = corner,
                         alpha = (if (dark) .08f else .14f) * p * light.highlight)

@@ -7,6 +7,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsDraggedAsState
 import androidx.compose.foundation.interaction.collectIsPressedAsState
@@ -43,6 +44,8 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.sp
 import com.kyant.backdrop.backdrops.layerBackdrop
 
 @Composable
@@ -50,29 +53,30 @@ fun PageHeader(title: String, subtitle: String? = null, onBack: (() -> Unit)? = 
                actions: (@Composable RowScope.() -> Unit)? = null) {
     val glass = LocalStyle.current == Appearance.Glass
     val app = LocalMobile.current
-    Row(Modifier.fillMaxWidth().defaultMinSize(minHeight = if (glass) 56.dp else 64.dp)
-        .padding(start = if (glass) 10.dp else if (onBack == null) 20.dp else 4.dp, end = if (glass) 10.dp else 8.dp,
-            top = 4.dp, bottom = 4.dp),
+    Row(Modifier.fillMaxWidth().defaultMinSize(minHeight = 32.dp)
+        .padding(start = if (glass) 5.dp else if (onBack == null) 10.dp else 2.dp, end = if (glass) 5.dp else 4.dp,
+            top = 2.dp, bottom = 2.dp),
         verticalAlignment = Alignment.CenterVertically) {
         if (onBack != null) LiquidIconButton(
             onClick = onBack, tonal = LocalStyle.current == Appearance.Glass,
-            modifier = if (LocalStyle.current == Appearance.Glass) Modifier.size(48.dp) else
-                Modifier.size(48.dp).background(MaterialTheme.colorScheme.surfaceContainer.copy(alpha = .78f), CircleShape),
+            modifier = if (LocalStyle.current == Appearance.Glass) Modifier.size(28.dp) else
+                Modifier.size(28.dp).background(MaterialTheme.colorScheme.surfaceContainer.copy(alpha = .78f), CircleShape),
         ) {
-            Icon(Icons.AutoMirrored.Rounded.ArrowBack, app.t("返回", "Back"))
+            Icon(Icons.AutoMirrored.Rounded.ArrowBack, app.t("返回", "Back"), Modifier.size(14.dp))
         }
-        Box(Modifier.weight(1f).padding(start = if (onBack != null) 6.dp else 0.dp, end = 4.dp)) {
+        Box(Modifier.weight(1f).padding(start = if (onBack != null) 3.dp else 0.dp, end = 2.dp)) {
             @Composable fun Labels(modifier: Modifier) {
                 Column(modifier, verticalArrangement = Arrangement.Center) {
                     Text(title, Modifier.semantics { heading() }, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis,
-                        style = MaterialTheme.typography.titleLarge)
+                        style = MaterialTheme.typography.titleLarge.copy(fontSize = 14.sp, lineHeight = 18.sp))
                     if (!subtitle.isNullOrBlank()) Text(subtitle, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        style = MaterialTheme.typography.bodySmall, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
+                        style = MaterialTheme.typography.bodySmall.copy(fontSize = 10.sp, lineHeight = 12.sp),
+                        maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
                 }
             }
             if (glass) HeaderCapsule {
-                Labels(Modifier.widthIn(max = 260.dp).defaultMinSize(minHeight = 48.dp)
-                    .padding(horizontal = 16.dp, vertical = 8.dp))
+                Labels(Modifier.widthIn(max = 180.dp).defaultMinSize(minHeight = 28.dp)
+                    .padding(horizontal = 8.dp, vertical = 3.dp))
             } else Labels(Modifier)
         }
         if (actions != null) HeaderCapsule(actions = actions)
@@ -141,7 +145,7 @@ fun Panel(
     }
 }
 
-/** Secondary action with a 48dp minimum target. */
+/** Compact visible face; clickable semantics can expand its touch target. */
 @Composable
 internal fun LiquidActionButton(
     onClick: () -> Unit,
@@ -171,14 +175,18 @@ private fun SecondaryAction(
     content: @Composable RowScope.() -> Unit,
 ) {
     val style = LocalStyle.current
-    // Material keeps its own 48dp interactive area around the smaller face.
-    val target = modifier.wrapContentHeight().heightIn(min = 36.dp)
-    val inset = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+    val target = modifier.defaultMinSize(minWidth = 28.dp, minHeight = 24.dp)
+    val inset = PaddingValues(horizontal = 6.dp, vertical = 3.dp)
     if (style == Appearance.Material) {
         val source = remember { MutableInteractionSource() }
         val face = target.monetPress(source, enabled)
-        if (outlined) OutlinedButton(onClick, face, enabled, interactionSource = source, contentPadding = inset, content = content)
-        else FilledTonalButton(onClick, face, enabled, interactionSource = source, contentPadding = inset, content = content)
+        CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides Dp.Unspecified) {
+            val compact: @Composable RowScope.() -> Unit = {
+                ProvideTextStyle(MaterialTheme.typography.labelLarge.copy(fontSize = 12.sp, lineHeight = 14.sp)) { content() }
+            }
+            if (outlined) OutlinedButton(onClick, face, enabled, interactionSource = source, contentPadding = inset, content = compact)
+            else FilledTonalButton(onClick, face, enabled, interactionSource = source, contentPadding = inset, content = compact)
+        }
         return
     }
     GlassTextButton(onClick, modifier, enabled, if (outlined) ActionTone.Outlined else ActionTone.Tonal, content)
@@ -214,10 +222,10 @@ fun GlassDropdownMenu(
 internal fun MenuArrow(expanded: Boolean) {
     val angle by animateFloatAsState(if (expanded) 180f else 0f,
         if (LocalMotionDisabled.current) snap() else tween(180), label = "Menu arrow")
-    Icon(Icons.Rounded.ExpandMore, null, Modifier.graphicsLayer { rotationZ = angle })
+    Icon(Icons.Rounded.ExpandMore, null, Modifier.size(14.dp).graphicsLayer { rotationZ = angle })
 }
 
-/** Only choices expose selection. Command menus use the regular Material item. */
+/** Only choices expose selection; command menus share the compact clickable row. */
 @Composable
 internal fun AppMenuItem(
     text: @Composable () -> Unit, onClick: () -> Unit, modifier: Modifier = Modifier,
@@ -231,14 +239,23 @@ internal fun AppMenuItem(
     val shape = if (glass) MaterialTheme.shapes.small else RoundedCornerShape(12.dp)
     val row = state.padding(horizontal = if (glass) 6.dp else 4.dp).clip(shape)
     val selection = if (glass) colors.primary.copy(alpha = .13f) else colors.secondaryContainer
-    DropdownMenuItem(text, onClick,
-        modifier = if (selected == true) row.background(selection) else row,
-        leadingIcon = leadingIcon, trailingIcon = trailingIcon, enabled = enabled,
-        contentPadding = PaddingValues(horizontal = 12.dp),
-        colors = if (selected == true && glass) MenuDefaults.itemColors(textColor = colors.onSurface,
-            trailingIconColor = colors.primary) else if (selected == true) MenuDefaults.itemColors(textColor = colors.onSecondaryContainer,
-            leadingIconColor = colors.onSecondaryContainer, trailingIconColor = colors.onSecondaryContainer)
-            else MenuDefaults.itemColors())
+    val ink = when {
+        !enabled -> colors.onSurface.copy(alpha = .38f)
+        selected == true && !glass -> colors.onSecondaryContainer
+        else -> colors.onSurface
+    }
+    Row(row.widthIn(min = 96.dp, max = 280.dp).heightIn(min = 28.dp)
+        .then(if (selected == true) Modifier.background(selection) else Modifier)
+        .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
+        .padding(horizontal = 6.dp, vertical = 3.dp),
+        horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
+        CompositionLocalProvider(LocalContentColor provides ink,
+            LocalTextStyle provides MaterialTheme.typography.bodyMedium.copy(fontSize = 12.sp, lineHeight = 14.sp)) {
+            if (leadingIcon != null) Box(Modifier.size(14.dp), contentAlignment = Alignment.Center) { leadingIcon() }
+            Box(Modifier.weight(1f)) { text() }
+            if (trailingIcon != null) Box(Modifier.size(14.dp), contentAlignment = Alignment.Center) { trailingIcon() }
+        }
+    }
 }
 
 /** Animated busy indicator normally; reduced motion uses a truthful, non-pulsing static marker. */
@@ -375,9 +392,11 @@ internal fun AppSlider(
 
 @Composable
 private fun RowScope.RowLabels(title: String, summary: String?) {
-    Column(Modifier.weight(1f).padding(vertical = 8.dp, horizontal = 2.dp)) {
-        Text(title, style = MaterialTheme.typography.bodyLarge)
-        if (!summary.isNullOrBlank()) Text(summary, style = MaterialTheme.typography.bodySmall,
+    Column(Modifier.weight(1f).padding(vertical = 4.dp, horizontal = 2.dp)) {
+        Text(title, style = MaterialTheme.typography.bodyLarge.copy(fontSize = 14.sp, lineHeight = 18.sp),
+            maxLines = 1, overflow = TextOverflow.Ellipsis)
+        if (!summary.isNullOrBlank()) Text(summary, style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.sp, lineHeight = 14.sp),
+            maxLines = 2, overflow = TextOverflow.Ellipsis,
             color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
@@ -385,9 +404,9 @@ private fun RowScope.RowLabels(title: String, summary: String?) {
 @Composable
 fun SettingRow(title: String, summary: String? = null, onClick: (() -> Unit)? = null,
                trailing: @Composable () -> Unit = {}) {
-    Row(Modifier.fillMaxWidth().heightIn(min = 52.dp)
+    Row(Modifier.fillMaxWidth().heightIn(min = 36.dp)
         .then(if (onClick == null) Modifier else Modifier.settingAction(onClick)),
-        horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+        horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
         RowLabels(title, summary)
         trailing()
     }
@@ -429,13 +448,15 @@ internal fun SelectionMark(checked: Boolean, enabled: Boolean = true) {
 @Composable
 fun ToggleRow(title: String, checked: Boolean, summary: String? = null, onChange: (Boolean) -> Unit) {
     val source = remember { MutableInteractionSource() }
-    Row(Modifier.fillMaxWidth().heightIn(min = 52.dp)
+    Row(Modifier.fillMaxWidth().heightIn(min = 36.dp)
         .rowToggleable(checked, true, Role.Switch, source, onChange = onChange).padding(horizontal = 6.dp),
-        horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+        horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
         RowLabels(title, summary)
         when (LocalStyle.current) {
             Appearance.Glass -> LiquidSwitch(checked, onChange, source)
-            Appearance.Material -> Switch(checked, onCheckedChange = null, interactionSource = source)
+            Appearance.Material -> CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides Dp.Unspecified) {
+                Switch(checked, onCheckedChange = null, interactionSource = source)
+            }
         }
     }
 }

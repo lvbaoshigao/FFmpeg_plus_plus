@@ -87,9 +87,9 @@ class EditorReferenceLayoutTest {
     private fun assertHeader() {
         val pill = compose.onNodeWithTag("editor-document-pill").fetchSemanticsNode().boundsInRoot
         assertTrue("Document information must keep the reduced width limit",
-            pill.width <= with(compose.density) { (260.dp * EditorHeaderScale).toPx() } + .5f)
-        val actionGap = with(compose.density) { 6.dp.toPx() }
-        val screenInset = with(compose.density) { 8.dp.toPx() }
+            pill.width <= with(compose.density) { EditorHeaderMaxWidth.toPx() } + .5f)
+        val actionGap = with(compose.density) { 3.dp.toPx() }
+        val screenInset = with(compose.density) { 4.dp.toPx() }
         for (label in listOf("返回", "保存")) {
             compose.onNodeWithContentDescription(label).assertIsDisplayed().assertHasClickAction()
             // Measure the painted pill. The inner Material IconButton semantics
@@ -117,7 +117,7 @@ class EditorReferenceLayoutTest {
         assertTrue(title.top - pill.top >= verticalInset - .5f)
         assertTrue(pill.bottom - details.bottom >= verticalInset - .5f)
         val expectedHeight = maxOf(with(compose.density) {
-            (48.dp * EditorHeaderScale * app.settings.editorScale("editorToolbarScale").coerceIn(1f, 1.1f)).toPx()
+            EditorHeaderMinHeight.toPx()
         },
             title.height + details.height + verticalInset * 2)
         assertEquals("Reduced header height must retain both complete text lines and scaled insets",
@@ -130,6 +130,10 @@ class EditorReferenceLayoutTest {
         assertTrue("The search area must keep a usable width", area.width > 0f)
         assertEquals("Node search must use 80% of its original available area", area.width * .8f, field.width, 1f)
         assertEquals("The shorter search field must remain start aligned", area.left, field.left, 1f)
+        if (app.settings.optInt("fontSize") == 17) {
+            assertTrue("The compact search must be half the former 56dp field height",
+                field.height <= with(compose.density) { 28.dp.toPx() } + 1f)
+        }
     }
 
     private fun assertZoomAtLeftCenter() {
@@ -225,7 +229,8 @@ class EditorReferenceLayoutTest {
         launch(theme = "liquidGlass", fontSize = 28)
         compose.onAllNodesWithContentDescription("添加节点").onLast().performClick()
         assertSearchWidth()
-        compose.onNodeWithTag("editor-library-search").performTextInput("音频均衡器")
+        compose.onNode(hasSetTextAction() and hasAnyAncestor(hasTestTag("editor-library-search")))
+            .performTextInput("音频均衡器")
         val title = compose.onNode(hasText("音频均衡器") and hasAnyAncestor(hasTestTag("editor-library-card")),
             useUnmergedTree = true).performScrollTo()
         capture("kotlin-editor-library-portrait-large-text")
@@ -267,7 +272,8 @@ class EditorReferenceLayoutTest {
             node.performSemanticsAction(SemanticsActions.GetTextLayoutResult) { assertTrue(it(layouts)) }
             val layout = layouts.single()
             assertEquals("Library labels should stay on one line at 1.3x font size", 1, layout.lineCount)
-            assertTrue("Library labels must keep their full line height", layout.multiParagraph.height <= layout.size.height + .5f)
+            assertTrue("Library labels must keep their full line height: text=${layout.layoutInput.text}, " +
+                "paragraph=${layout.multiParagraph.height}, size=${layout.size}", layout.multiParagraph.height <= layout.size.height + .5f)
         }
         val titles = compose.onAllNodesWithTag("editor-library-title", useUnmergedTree = true)
         val count = titles.fetchSemanticsNodes().size

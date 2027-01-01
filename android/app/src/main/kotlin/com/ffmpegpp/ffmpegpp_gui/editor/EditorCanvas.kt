@@ -44,6 +44,8 @@ import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.semantics
@@ -310,6 +312,7 @@ private fun Modifier.canvasGestures(scene: EditorScene, onManipulate: () -> Unit
 @Composable
 internal fun EditorCanvas(s: EditorSession, modifier: Modifier, closePane: (() -> Unit)? = null,
     onManipulate: () -> Unit = {}, onZoom: () -> Unit = {},
+    minimapBottom: Dp = 12.dp, showMinimap: Boolean = true,
 ) {
     val colors = MaterialTheme.colorScheme
     val density = LocalDensity.current
@@ -446,8 +449,8 @@ internal fun EditorCanvas(s: EditorSession, modifier: Modifier, closePane: (() -
                 }
             }
         }
-        if (s.app.settings.optBoolean("nodeMiniMap", true) && scene.nodes.isNotEmpty() && view.size.height > 240f)
-            MiniMap(scene, Modifier.align(Alignment.BottomEnd).padding(12.dp))
+        if (showMinimap && s.app.settings.optBoolean("nodeMiniMap", true) && scene.nodes.isNotEmpty() && view.size.height > 240f)
+            MiniMap(scene, Modifier.align(Alignment.BottomEnd).padding(start = 12.dp, top = 12.dp, end = 12.dp, bottom = minimapBottom))
     }
 }
 
@@ -460,7 +463,7 @@ private fun MiniMap(scene: EditorScene, modifier: Modifier) {
         Rect(frames.values.minOf { it.left }, frames.values.minOf { it.top }, frames.values.maxOf { it.right }, frames.values.maxOf { it.bottom }).inflate(60f)
     }
     val view = s.view
-    Canvas(modifier.size(112.dp, 72.dp).clip(MaterialTheme.shapes.medium).background(colors.surfaceContainerHighest)
+    Canvas(modifier.size(112.dp, 72.dp).testTag("editor-minimap").clip(MaterialTheme.shapes.medium).background(colors.surfaceContainerHighest)
         .pointerInput(scene) {
             detectTapGestures { pos ->
                 val zoom = min(size.width / bounds.width, size.height / bounds.height)

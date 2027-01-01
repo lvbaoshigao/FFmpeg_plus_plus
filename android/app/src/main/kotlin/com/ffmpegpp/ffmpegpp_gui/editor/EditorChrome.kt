@@ -26,9 +26,11 @@ import androidx.compose.ui.unit.*
 import kotlinx.coroutines.delay
 import kotlin.math.roundToInt
 
-internal const val EditorHeaderScale = .8660254f
-internal val EditorHeaderHorizontalInset = 12.dp * EditorHeaderScale
-internal val EditorHeaderVerticalInset = 8.dp * EditorHeaderScale
+internal val EditorControlSize = 24.dp
+internal val EditorHeaderMinHeight = 28.dp
+internal val EditorHeaderMaxWidth = 130.dp
+internal val EditorHeaderHorizontalInset = 5.dp
+internal val EditorHeaderVerticalInset = 1.dp
 
 internal class EditorChromeState {
     var top by mutableStateOf(true)
@@ -44,40 +46,43 @@ internal class EditorChromeState {
 internal fun EditorControlPill(modifier: Modifier = Modifier, content: @Composable () -> Unit) {
     val colors = MaterialTheme.colorScheme
     val source = currentGlassSource()
+    val compactContent: @Composable () -> Unit = {
+        CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides 0.dp, content = content)
+    }
     if (LocalStyle.current == Appearance.Glass) {
         val tint = colors.surface.copy(alpha = if (colors.surface.luminance() < .5f) .46f else .36f)
         val face = if (source == null) modifier.glassFallback(colors, CircleShape, true) else
             modifier.sampleGlass(source, glassEffect(LocalMobile.current.settings.optString("themePreset"), source.capabilities),
                 CircleShape, tint, 4.dp, 9.dp).floatingGlassEdge(true)
-        Surface(face, shape = CircleShape, color = Color.Transparent, contentColor = colors.onSurface, content = content)
+        Surface(face, shape = CircleShape, color = Color.Transparent, contentColor = colors.onSurface, content = compactContent)
     } else AppSurface(modifier, shape = CircleShape, color = colors.surfaceContainer,
-        border = BorderStroke(1.dp, colors.outlineVariant), content = content)
+        border = BorderStroke(.5.dp, colors.outlineVariant), content = compactContent)
 }
 
 @Composable
 internal fun EditorRoundAction(icon: NativePillIcon, label: String, size: Dp, click: () -> Unit) {
     EditorControlPill(Modifier.size(size).testTag("editor-header-action-$label")) {
-        LiquidIconButton(click, Modifier.fillMaxSize()) { TablerPillIcon(icon, label, Modifier.size(22.dp * EditorHeaderScale)) }
+        LiquidIconButton(click, Modifier.fillMaxSize()) { TablerPillIcon(icon, label, Modifier.size(14.dp)) }
     }
 }
 
 @Composable
 internal fun EditorEdgeHandle(modifier: Modifier, edge: String, label: String, click: () -> Unit) {
-    Box(modifier.size(44.dp).testTag("editor-reveal-" + edge).clickable(onClickLabel = label, onClick = click)
+    Box(modifier.size(24.dp).testTag("editor-reveal-" + edge).clickable(onClickLabel = label, onClick = click)
         .semantics { contentDescription = label }, contentAlignment = Alignment.Center) {
-        Surface(Modifier.size(if (edge == "top" || edge == "bottom") 26.dp else 4.dp,
-            if (edge == "top" || edge == "bottom") 4.dp else 26.dp),
+        Surface(Modifier.size(if (edge == "top" || edge == "bottom") 16.dp else 2.dp,
+            if (edge == "top" || edge == "bottom") 2.dp else 16.dp),
             shape = CircleShape, color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = .35f)) {}
     }
 }
 
 @Composable
 private fun editorDocumentTitleStyle() = MaterialTheme.typography.labelLarge.copy(
-    fontSize = 14.sp * EditorHeaderScale, lineHeight = 16.sp * EditorHeaderScale)
+    fontSize = 10.sp, lineHeight = 12.sp)
 
 @Composable
 private fun editorDocumentDetailsStyle() = MaterialTheme.typography.bodySmall.copy(
-    fontSize = 11.sp * EditorHeaderScale, lineHeight = 14.sp * EditorHeaderScale)
+    fontSize = 8.sp, lineHeight = 9.sp)
 
 @Composable
 internal fun editorDocumentPillHeight(title: String, details: String): Dp {
@@ -95,7 +100,7 @@ internal fun editorDocumentPillWidth(title: String, details: String, available: 
     val detailsWidth = measurer.measure(details, editorDocumentDetailsStyle(), maxLines = 1, softWrap = false).size.width
     val contentWidth = with(LocalDensity.current) { maxOf(titleWidth, detailsWidth).toDp() } + EditorHeaderHorizontalInset * 2
     return minOf(available.coerceAtLeast(0.dp),
-        contentWidth.coerceIn(112.dp * EditorHeaderScale, 260.dp * EditorHeaderScale))
+        contentWidth.coerceIn(56.dp, EditorHeaderMaxWidth))
 }
 
 @Composable

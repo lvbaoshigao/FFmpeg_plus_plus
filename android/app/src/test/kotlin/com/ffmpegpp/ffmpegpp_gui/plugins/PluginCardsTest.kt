@@ -19,6 +19,7 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.async
 import kotlinx.coroutines.runBlocking
 import org.json.JSONArray
@@ -122,6 +123,10 @@ class PluginCardsTest {
         val label = textLayout(compose.onNodeWithTag("market-source-label", useUnmergedTree = true))
         assertEquals("The source label remains on one line", 1, label.lineCount)
         val install = compose.onNodeWithTag("market-install-demo.audio").fetchSemanticsNode().boundsInRoot
+        val details = compose.onNodeWithTag("market-details-demo.audio").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        assertEquals("Details and download actions must share a vertical center", install.center.y, details.center.y, 1f)
+        assertTrue("Details must use the same compact height as download",
+            details.height <= install.height + with(compose.density) { 4.dp.toPx() })
         val installLabel = compose.onNode(hasText("下载") and hasAnyAncestor(hasTestTag("market-install-demo.audio")),
             useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
         assertTrue("The install pill has one icon gap instead of duplicated spacing",
@@ -149,6 +154,7 @@ class PluginCardsTest {
         compose.onNodeWithText("响度标准化").assertIsDisplayed()
         compose.onNodeWithContentDescription("关闭搜索").performClick()
         compose.onNodeWithContentDescription("管理插件源").performClick()
+        compose.onNodeWithText("管理令牌").assertHeightIsEqualTo(24.dp)
         val sources = compose.onNodeWithContentDescription("新增软件源").assertIsDisplayed().fetchSemanticsNode()
         capture("sources", (sources.root as ViewRootForTest).view)
     }

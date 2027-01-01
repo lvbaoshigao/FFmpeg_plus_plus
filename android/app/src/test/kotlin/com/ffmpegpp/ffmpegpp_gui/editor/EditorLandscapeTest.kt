@@ -135,10 +135,16 @@ class EditorLandscapeTest {
         val reduced = canvas()
         assertZoomAtLeftCenter()
         assertTrue(reduced.width < full.width && reduced.width >= full.width * .4f)
+        val expectedPanelWidth = minOf(full.width * .42f, with(compose.density) { 400.dp.toPx() })
+        assertEquals("The canvas must yield the actual 42% side panel width", full.width - expectedPanelWidth, reduced.width, 1f)
         val search = compose.onNode(hasSetTextAction()).assertIsDisplayed()
         assertTrue(search.fetchSemanticsNode().boundsInRoot.left >= reduced.right)
         val searchArea = compose.onNodeWithTag("editor-library-search-area").fetchSemanticsNode().boundsInRoot
-        assertEquals(searchArea.width * .8f, search.fetchSemanticsNode().boundsInRoot.width, 1f)
+        val searchField = compose.onNodeWithTag("editor-library-search").fetchSemanticsNode().boundsInRoot
+        assertEquals("Measure the outer search frame, including its text padding", searchArea.width * .8f, searchField.width, 1f)
+        val editable = search.fetchSemanticsNode().boundsInRoot
+        assertTrue("Editable text must remain inside its search frame",
+            editable.left >= searchField.left && editable.right <= searchField.right)
         capture("tools")
         search.performTextInput("截取")
         compose.onNodeWithText("片段截取").performScrollTo().performClick()
@@ -164,7 +170,7 @@ class EditorLandscapeTest {
         assertZoomAtLeftCenter()
         val initial = compose.runOnIdle { activity.requestedOrientation }
         button("横屏编辑").performClick()
-        button("跟随系统方向").assertWidthIsAtLeast(48.dp)
+        button("跟随系统方向").assertWidthIsEqualTo(24.dp)
         compose.runOnIdle { assertEquals(ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE, activity.requestedOrientation) }
         val full = canvas()
         capture("glass")

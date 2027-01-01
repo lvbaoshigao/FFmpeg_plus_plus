@@ -21,6 +21,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -171,8 +172,10 @@ internal fun QueueDetails(app: MobileApp, task: QueueTask, back: () -> Unit, sta
                     item { Panel {
                         Text(app.t("输入文件", "Input"), style = MaterialTheme.typography.titleMedium)
                         SelectionContainer { Text(task.item.path, style = MaterialTheme.typography.bodyMedium) }
-                        if (task.item.path.isNotBlank()) TextButton(onClick = { app.open(File(task.item.path)) },
-                            modifier = Modifier.heightIn(min = 48.dp)) { Text(app.t("打开原文件", "Open input")) }
+                        if (task.item.path.isNotBlank()) LiquidActionButton(onClick = { app.open(File(task.item.path)) },
+                            modifier = Modifier.heightIn(min = 24.dp)) {
+                            Text(app.t("打开原文件", "Open input"), maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
+                        }
                     } }
                 }
             }
@@ -192,16 +195,18 @@ private fun OutputPanel(
             Text(output.location, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         Text(queueSize(output.bytes), style = MaterialTheme.typography.labelLarge)
-        FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            LiquidActionButton(onClick = open, modifier = Modifier.heightIn(min = 48.dp)) {
-                Text(if (output.directory) app.t("浏览目录", "Browse folder") else app.t("打开", "Open"))
+        FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            LiquidActionButton(onClick = open, modifier = Modifier.heightIn(min = 24.dp)) {
+                Text(if (output.directory) app.t("浏览目录", "Browse folder") else app.t("打开", "Open"),
+                    maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
             }
-            if (folder != null) TextButton(onClick = { app.revealQueueOutput(output, folder) },
-                modifier = Modifier.heightIn(min = 48.dp)) {
-                Text(app.t("打开所在位置", "Show in folder"))
+            if (folder != null) LiquidActionButton(onClick = { app.revealQueueOutput(output, folder) },
+                modifier = Modifier.heightIn(min = 24.dp)) {
+                Text(app.t("打开所在位置", "Show in folder"), maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
             }
-            TextButton(onClick = export, enabled = allowExport, modifier = Modifier.heightIn(min = 48.dp)) {
-                Text(app.t("另存为", "Save as"))
+            LiquidActionButton(onClick = export, enabled = allowExport, modifier = Modifier.heightIn(min = 24.dp)) {
+                Text(app.t("另存为", "Save as"), maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
             }
             if (!output.directory) LiquidIconButton(onClick = { app.openQueueOutput(output, true) }) {
                 Icon(Icons.Outlined.Share, app.t("分享", "Share") + " · " + output.name)

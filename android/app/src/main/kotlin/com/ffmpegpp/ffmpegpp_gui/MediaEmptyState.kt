@@ -24,6 +24,7 @@ import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.style.LineBreak
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 
 internal enum class MediaArtwork { Project, Queue, Search }
@@ -51,13 +52,13 @@ internal fun LazyItemScope.MediaEmptyState(
                     Text(description, style = MaterialTheme.typography.bodyMedium, textAlign = align,
                         color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
-                Spacer(Modifier.height(20.dp))
-                LiquidPrimaryButton(onClick, Modifier.sizeIn(minWidth = 144.dp, minHeight = 48.dp)) {
+                Spacer(Modifier.height(10.dp))
+                LiquidPrimaryButton(onClick, Modifier.sizeIn(minWidth = 72.dp, minHeight = 26.dp)) {
                     if (artwork == MediaArtwork.Project) {
-                        Icon(Icons.Outlined.Add, null, Modifier.size(ButtonDefaults.IconSize))
-                        Spacer(Modifier.width(ButtonDefaults.IconSpacing))
+                        Icon(Icons.Outlined.Add, null, Modifier.size(14.dp))
+                        Spacer(Modifier.width(4.dp))
                     }
-                    Text(action, textAlign = TextAlign.Center)
+                    Text(action, textAlign = TextAlign.Center, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
                 }
             }
         }

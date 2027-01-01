@@ -19,6 +19,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import org.json.JSONArray
 import org.json.JSONObject
 import java.time.LocalDate
@@ -32,7 +33,7 @@ internal fun EditorProperties(s: EditorSession) {
     val node = s.node
     val block = s.block
     val edge = s.edge
-    Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         when {
             node != null -> key(node.editorId) {
                 Panel {
@@ -106,12 +107,13 @@ private fun NodeColorProperties(s: EditorSession, node: JSONObject) {
     val palette = listOf(null to s.t("默认", "Default"), 0xFFEF4444L to s.t("红", "Red"),
         0xFF3B82F6L to s.t("蓝", "Blue"), 0xFF10B981L to s.t("绿", "Green"),
         0xFFF59E0BL to s.t("橙", "Orange"), 0xFF8B5CF6L to s.t("紫", "Purple"))
-    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
         palette.forEach { (argb, label) ->
             AppFilterChip(if (argb == null) params.isNull("node_color") else params.optLong("node_color") == argb, {
                 s.edit { node(node.editorId)?.let { it.put("params", it.editorParams.put("node_color", argb)) } }
-            }, { Text(label) }, Modifier.heightIn(min = 48.dp),
-                leadingIcon = if (argb != null) ({ Box(Modifier.size(16.dp).background(Color(argb), CircleShape)) }) else null)
+            }, { Text(label, maxLines = 1, softWrap = false, style = MaterialTheme.typography.labelSmall.copy(fontSize = 12.sp)) },
+                Modifier.heightIn(min = 24.dp),
+                leadingIcon = if (argb != null) ({ Box(Modifier.size(8.dp).background(Color(argb), CircleShape)) }) else null)
         }
     }
 }
@@ -137,8 +139,8 @@ private fun MoveButtons(s: EditorSession, ids: Set<String>) {
             Triple(Icons.Default.ArrowDownward, s.t("向下", "Down"), 0 to 1),
             Triple(Icons.AutoMirrored.Filled.ArrowForwardIos, s.t("向右", "Right"), 1 to 0),
         ).forEach { (icon, label, direction) ->
-            LiquidIconButton({ s.edit { move(ids, direction.first * GridStep, direction.second * GridStep) } }) {
-                Icon(icon, label)
+            LiquidIconButton({ s.edit { move(ids, direction.first * GridStep, direction.second * GridStep) } }, Modifier.size(24.dp)) {
+                Icon(icon, label, Modifier.size(12.dp))
             }
         }
     }

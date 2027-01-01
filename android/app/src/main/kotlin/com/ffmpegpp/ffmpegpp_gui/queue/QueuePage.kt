@@ -229,7 +229,8 @@ internal fun QueueProgress(app: MobileApp, task: QueueTask) {
 internal fun QueueControls(app: MobileApp, task: QueueTask, start: () -> Unit, details: (() -> Unit)? = null) {
     val queue = app.queue
     var remove by remember { mutableStateOf(false) }
-    FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+    FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp)) {
         when (task.status) {
             QueueStatus.WAITING -> QueueAction(Icons.Outlined.PlayArrow, app.t("开始", "Start"), start)
             QueueStatus.PAUSED -> QueueAction(Icons.Outlined.PlayArrow, app.t("继续", "Resume"), { queue.resume(task.id) })
@@ -250,8 +251,8 @@ internal fun QueueControls(app: MobileApp, task: QueueTask, start: () -> Unit, d
             else -> Unit
         }
         if ((task.status.active || task.status == QueueStatus.WAITING) && task.status != QueueStatus.CANCELLING) {
-            TextButton(onClick = { queue.cancel(task.id) }, modifier = Modifier.heightIn(min = 48.dp)) {
-                Text(app.t("停止", "Stop"), color = MaterialTheme.colorScheme.error)
+            LiquidActionButton(onClick = { queue.cancel(task.id) }, modifier = Modifier.heightIn(min = 24.dp)) {
+                Text(app.t("停止", "Stop"), color = MaterialTheme.colorScheme.error, maxLines = 1, softWrap = false)
             }
         }
         if (!task.status.active) LiquidIconButton(onClick = { remove = true }) {
@@ -267,8 +268,8 @@ internal fun QueueControls(app: MobileApp, task: QueueTask, start: () -> Unit, d
 
 @Composable
 private fun QueueAction(icon: ImageVector, title: String, action: () -> Unit) {
-    LiquidActionButton(onClick = action, modifier = Modifier.heightIn(min = 48.dp)) {
-        Icon(icon, null, Modifier.size(18.dp))
-        Text(title)
+    LiquidActionButton(onClick = action, modifier = Modifier.heightIn(min = 24.dp)) {
+        Icon(icon, null, Modifier.size(14.dp))
+        Text(title, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
     }
 }

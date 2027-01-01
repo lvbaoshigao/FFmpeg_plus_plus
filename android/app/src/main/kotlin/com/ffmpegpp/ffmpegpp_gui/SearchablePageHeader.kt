@@ -66,7 +66,7 @@ internal fun SearchablePageHeader(
     @Composable fun Clear() {
         if (query.isNotEmpty()) LiquidIconButton({ update("") }) {
             Icon(if (glass) Icons.Rounded.Cancel else Icons.Rounded.Close,
-                app.t("清除搜索", "Clear search"), Modifier.size(19.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                app.t("清除搜索", "Clear search"), Modifier.size(12.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
     var anchor by remember { mutableFloatStateOf(0f) }
@@ -84,8 +84,8 @@ internal fun SearchablePageHeader(
     if (!glass) {
         Header()
         if (searching) AppTextField(query, update,
-            Modifier.widthIn(max = fieldWidth).fillMaxWidth().padding(horizontal = fieldInset).then(field),
-            singleLine = true, label = { Text(label) }, trailingIcon = { Clear() },
+            Modifier.widthIn(max = fieldWidth).fillMaxWidth().padding(horizontal = fieldInset / 2).then(field),
+            singleLine = true, compact = true, compactLabel = label, label = { Text(label) }, trailingIcon = { Clear() },
             keyboardOptions = options, keyboardActions = keyboard)
         if (searching) LaunchedEffect(focus) { if (autofocus) focus.requestFocus() }
         return
@@ -98,8 +98,8 @@ internal fun SearchablePageHeader(
     val density = LocalDensity.current
     val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
     var start by remember { mutableFloatStateOf(0f) }
-    var height by remember { mutableStateOf(56.dp) }
-    Box(Modifier.fillMaxWidth().heightIn(min = if (mounted) height else 56.dp)
+    var height by remember { mutableStateOf(32.dp) }
+    Box(Modifier.fillMaxWidth().heightIn(min = if (mounted) height else 32.dp)
         .onGloballyPositioned { start = if (rtl) it.boundsInRoot().right else it.boundsInRoot().left },
         contentAlignment = Alignment.Center) {
         if (titleVisible) {
@@ -111,30 +111,32 @@ internal fun SearchablePageHeader(
         }
         if (mounted) {
             val x = with(density) { (if (rtl) start - anchor else anchor - start).toDp() }
-            Row(Modifier.fillMaxWidth().pointerInput(Unit) { }.padding(horizontal = 10.dp, vertical = 4.dp),
+            Row(Modifier.fillMaxWidth().pointerInput(Unit) { }.padding(horizontal = 5.dp, vertical = 2.dp),
                 verticalAlignment = Alignment.CenterVertically) {
-                ExpandingSearch(Modifier.weight(1f), expansion, x - 10.dp, close, closeLabel) {
+                ExpandingSearch(Modifier.weight(1f), expansion, x - 5.dp, close, closeLabel) {
                     val colors = MaterialTheme.colorScheme
                     // Release the IME immediately on close. Keep only the last
                     // visible text until the two glass surfaces merge again.
                     var outgoing by remember { mutableStateOf(query) }
                     if (searching) {
                         SideEffect { outgoing = query }
-                        BasicTextField(query, update, Modifier.weight(1f).heightIn(min = 48.dp).then(field)
+                        BasicTextField(query, update, Modifier.weight(1f).heightIn(min = 28.dp).then(field)
                             .semantics { contentDescription = label }, singleLine = true,
-                            textStyle = MaterialTheme.typography.bodyLarge.copy(color = colors.onSurface),
+                            textStyle = MaterialTheme.typography.bodyLarge.copy(fontSize = 12.sp, lineHeight = 16.sp, color = colors.onSurface),
                             cursorBrush = SolidColor(colors.primary), keyboardOptions = options, keyboardActions = keyboard,
                             decorationBox = { input ->
                                 Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterStart) {
                                     if (query.isEmpty()) Text(label, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                                        style = MaterialTheme.typography.bodyLarge, color = colors.onSurfaceVariant)
+                                        style = MaterialTheme.typography.bodyLarge.copy(fontSize = 12.sp, lineHeight = 16.sp),
+                                        color = colors.onSurfaceVariant)
                                     input()
                                 }
                             })
                         Clear()
                         LaunchedEffect(focus) { if (autofocus) focus.requestFocus() }
                     } else Text(outgoing.ifEmpty { label }, Modifier.weight(1f).clearAndSetSemantics { },
-                        style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                        style = MaterialTheme.typography.bodyLarge.copy(fontSize = 12.sp, lineHeight = 16.sp),
+                        maxLines = 1, overflow = TextOverflow.Ellipsis,
                         color = if (outgoing.isEmpty()) colors.onSurfaceVariant else colors.onSurface)
                 }
                 if (compactActions) {
@@ -181,7 +183,7 @@ internal fun ExpandingSearch(
     val tint = colors.surface.copy(alpha = if (frosted) .8f else .52f)
     val shell = if (source == null) Modifier.background(tint, CircleShape) else Modifier.sampleGlass(source,
         glassEffect(if (frosted) "frosted" else "liquidGlass", source.capabilities), CircleShape, tint,
-        if (frosted) 14.dp else 5.dp, 9.dp)
+        if (frosted) 7.dp else 2.5.dp, 4.5.dp)
     val separated by remember(expansion) { derivedStateOf { searchProgress(expansion.value, .29f, .86f) >= .98f } }
     val closeEnabled by remember(expansion) { derivedStateOf { expansion.value > .5f } }
     val rim = glassRim(colors.surface, colors.primary)
@@ -190,23 +192,23 @@ internal fun ExpandingSearch(
         // the weighted parent must shrink before measuring the editable field.
         Box(Modifier.layout { measurable, constraints ->
             val t = expansion.value
-            val button = 48.dp.roundToPx()
+            val button = 28.dp.roundToPx()
             val from = (anchor.toPx() - button / 2f).coerceIn(0f, (constraints.maxWidth - button).coerceAtLeast(0).toFloat())
             val start = (from * (1f - searchProgress(t, 0f, .89f))).roundToInt()
             val end = ((constraints.maxWidth - from - button).coerceAtLeast(0f) *
                 (1f - searchProgress(t, 0f, .65f))).roundToInt()
             val child = measurable.measure(constraints.offset(horizontal = -start - end))
             layout(child.width + start + end, child.height) { child.placeRelative(start, 0) }
-        }.fillMaxWidth().heightIn(min = 48.dp)) {
+        }.fillMaxWidth().heightIn(min = 28.dp)) {
             if (!separated) {
-                Spacer(Modifier.matchParentSize().padding(2.dp).graphicsLayer {
+                Spacer(Modifier.matchParentSize().padding(1.dp).graphicsLayer {
                     val split = searchProgress(expansion.value, .29f, .86f)
-                    shape = if (split == 0f || size.width < 92.dp.toPx()) CircleShape else searchShape(split)
-                    shadowElevation = 7.dp.toPx()
+                    shape = if (split == 0f || size.width < 56.dp.toPx()) CircleShape else searchShape(split)
+                    shadowElevation = 3.5.dp.toPx()
                     clip = true
                 }.then(shell).drawWithCache {
                     val split = searchProgress(expansion.value, .29f, .86f)
-                    val shape = if (split == 0f || size.width < 92.dp.toPx()) CircleShape else searchShape(split)
+                    val shape = if (split == 0f || size.width < 56.dp.toPx()) CircleShape else searchShape(split)
                     val width = .85.dp.toPx()
                     onDrawWithContent {
                         drawContent()
@@ -216,16 +218,16 @@ internal fun ExpandingSearch(
                     }
                 })
             } else {
-                val face = Modifier.padding(2.dp).floatingGlassEdge(source != null).then(shell)
+                val face = Modifier.padding(1.dp).floatingGlassEdge(source != null).then(shell)
                 Row(Modifier.matchParentSize()) {
                     Spacer(Modifier.weight(1f).fillMaxHeight().then(face))
                     Spacer(Modifier.searchGap(expansion))
-                    Spacer(Modifier.size(48.dp).then(face))
+                    Spacer(Modifier.size(28.dp).then(face))
                 }
             }
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Box(Modifier.size(48.dp), contentAlignment = Alignment.Center) {
-                    Icon(Icons.Rounded.Search, null, Modifier.size(22.dp))
+                Box(Modifier.size(28.dp), contentAlignment = Alignment.Center) {
+                    Icon(Icons.Rounded.Search, null, Modifier.size(14.dp))
                 }
                 Row(Modifier.weight(1f).graphicsLayer { alpha = searchProgress(expansion.value, .34f, .82f) },
                     verticalAlignment = Alignment.CenterVertically, content = input)
@@ -236,7 +238,7 @@ internal fun ExpandingSearch(
                     scaleX = reveal
                     scaleY = reveal
                     rotationZ = (reveal - 1f) * 62f
-                }, enabled = closeEnabled) { Icon(Icons.Rounded.Close, closeLabel, Modifier.size(22.dp)) }
+                }, enabled = closeEnabled) { Icon(Icons.Rounded.Close, closeLabel, Modifier.size(14.dp)) }
             }
         }
     }
@@ -246,6 +248,6 @@ private fun searchProgress(value: Float, from: Float, to: Float) =
     FastOutSlowInEasing.transform(((value - from) / (to - from)).coerceIn(0f, 1f))
 
 private fun Modifier.searchGap(expansion: State<Float>) = layout { _, constraints ->
-    val gap = (10.dp.toPx() * searchProgress(expansion.value, .73f, 1f)).roundToInt()
+    val gap = (5.dp.toPx() * searchProgress(expansion.value, .73f, 1f)).roundToInt()
     layout(constraints.constrainWidth(gap), constraints.constrainHeight(0)) { }
 }

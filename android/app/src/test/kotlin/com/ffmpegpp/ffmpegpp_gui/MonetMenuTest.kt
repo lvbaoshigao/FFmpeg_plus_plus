@@ -104,7 +104,7 @@ class MonetMenuTest {
             val hint = compose.onNodeWithText("批量导入时同时解析的文件数。", useUnmergedTree = true)
                 .fetchSemanticsNode().boundsInRoot
             assertTrue("Expected one horizontal row", field.center.y in label.top..hint.bottom)
-            compose.onNodeWithText("解析线程数").assertHeightIsAtLeast(48.dp).performClick()
+            compose.onNodeWithText("解析线程数").assertHeightIsAtLeast(36.dp).performClick()
             val selected = compose.onNode(hasText("线程 12") and isSelected()).assertIsDisplayed()
             val popup = (selected.fetchSemanticsNode().root as ViewRootForTest).view
             compose.runOnIdle {
@@ -134,16 +134,16 @@ class MonetMenuTest {
         val long = compose.onNodeWithText("AV1 (MediaCodec)", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
         val row = compose.onNodeWithText("明暗外观")
         val right = row.fetchSemanticsNode().boundsInRoot.right
-        assertTrue("Short values should not fill half the screen", right - short.left <= 152f)
+        assertTrue("Short values should keep their compact natural width", right - short.left <= 84f)
         assertTrue("Longer values need a wider box", long.left < short.left)
         row.performClick()
         val item = compose.onNode(hasText("浅色") and isSelected()).assertIsDisplayed()
         val popup = (item.fetchSemanticsNode().root as ViewRootForTest).view
         compose.runOnIdle {
             val placement = popup.rootView.layoutParams as WindowManager.LayoutParams
-            assertTrue("Expected a compact menu for two short choices", popup.width in 112..152)
-            // The row reserves a 4 dp inset at the trailing edge. This test uses mdpi.
-            assertEquals("Align short menus to the right edge of the field", right - 4f,
+            assertTrue("Expected a compact menu for two short choices", popup.width in 96..136)
+            // The row reserves a 2 dp inset at the trailing edge. This test uses mdpi.
+            assertEquals("Align short menus to the right edge of the field", right - 2f,
                 (placement.x + popup.width).toFloat(), 1f)
             assertTrue("Menu should cover the field width", placement.x <= short.left &&
                 placement.x + popup.width >= short.right)
@@ -183,9 +183,9 @@ class MonetMenuTest {
             "aiProfiles" to org.json.JSONArray().put(profile.publicJson()))) }
         compose.setContent { MobileTheme(app) { ChatPage(app) } }
         compose.onNodeWithText("模型").performClick()
-        compose.onNodeWithText("搜索模型").performTextInput("m100")
+        compose.onNode(hasContentDescription("搜索模型") and hasSetTextAction()).performTextInput("m100")
         compose.onNodeWithText("对话 100").assertIsDisplayed().performClick()
-        compose.onNodeWithText("搜索模型").assertDoesNotExist()
+        compose.onNode(hasContentDescription("搜索模型") and hasSetTextAction()).assertDoesNotExist()
         compose.onNodeWithText("本机 / 对话 100").assertIsDisplayed()
         compose.onNodeWithText("模型").performClick()
         compose.onNode(hasText("对话 100") and isSelected()).assertIsDisplayed()

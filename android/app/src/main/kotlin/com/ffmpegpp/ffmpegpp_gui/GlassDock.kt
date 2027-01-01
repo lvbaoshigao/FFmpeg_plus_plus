@@ -140,8 +140,8 @@ internal fun FloatingBottomDock(
         }
     }
     val visible = selected >= 0 || touch != null
-    val pad = if (labels) 12.dp else 8.dp
-    Box(modifier.padding(horizontal = if (labels) 16.dp else 8.dp, vertical = pad)) {
+    val pad = if (labels) 3.dp else 4.dp
+    Box(modifier.padding(horizontal = if (labels) 8.dp else 4.dp, vertical = pad)) {
         // The shell is the only page sampler. Recording its already sampled
         // face and the tab glyphs for a second lens produced shifted doubles.
         val surface = if (monet) Modifier.monetDockSurface() else Modifier
@@ -158,7 +158,7 @@ internal fun FloatingBottomDock(
             } else {
                 Spacer(Modifier.matchParentSize().dockShell(source, liquid, motion, tabs.size, rtl))
             }
-            Row(Modifier.fillMaxSize().padding(4.dp).then(gesture).selectableGroup(),
+            Row(Modifier.fillMaxSize().padding(2.dp).then(gesture).selectableGroup(),
                 verticalAlignment = Alignment.CenterVertically) {
                 tabs.forEachIndexed { i, tab ->
                     TabButton(app, tab, labels, Modifier.weight(1f).fillMaxHeight(), route == tab.route,
@@ -174,7 +174,7 @@ internal fun FloatingBottomDock(
 
 @Composable
 private fun SlidingIndicator(count: Int, motion: DockMotion, modifier: Modifier) {
-    BoxWithConstraints(Modifier.fillMaxSize().padding(4.dp)) {
+    BoxWithConstraints(Modifier.fillMaxSize().padding(2.dp)) {
         val cell = constraints.maxWidth.toFloat() / count
         Spacer(Modifier.fillMaxWidth(1f / count).fillMaxHeight()
             .offset { IntOffset((motion.position * cell).roundToInt(), 0) }.then(modifier))

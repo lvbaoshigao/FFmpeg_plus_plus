@@ -21,6 +21,8 @@ import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.text.style.TextOverflow
 import java.text.DateFormat
 import java.util.Date
@@ -34,6 +36,19 @@ private fun marketSources(app: MobileApp): List<PluginSource> {
         runCatching { PluginSource(it.getString("location"), it.optString("ref", "main")) }.getOrNull()
     }
     return (listOf(PluginSource()) + saved).distinctBy { it.key }
+}
+
+@Composable
+private fun MarketTextButton(
+    onClick: () -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true,
+    content: @Composable RowScope.() -> Unit,
+) {
+    CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides Dp.Unspecified) {
+        TextButton(onClick, modifier.defaultMinSize(minWidth = 24.dp, minHeight = 24.dp), enabled,
+            contentPadding = PaddingValues(horizontal = 6.dp, vertical = 3.dp)) {
+            ProvideTextStyle(MaterialTheme.typography.labelLarge.copy(fontSize = 12.sp, lineHeight = 14.sp)) { content() }
+        }
+    }
 }
 
 @Composable
@@ -85,29 +100,29 @@ private fun SourceManager(app: MobileApp, sources: List<PluginSource>, close: ()
             searching = searching, open = { searching = true }, close = ::closeSearch, focus = searchFocus,
         ) {}
         Box(Modifier.fillMaxWidth().weight(1f)) {
-            LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(start = 16.dp, top = 8.dp, end = 16.dp, bottom = 96.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(start = 8.dp, top = 4.dp, end = 8.dp, bottom = 48.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 if (filtered.isEmpty()) item {
                     Panel { Text(app.t("没有匹配的插件源", "No matching sources")) }
                 }
                 items(filtered, key = { it.key }) { source ->
-                    Panel(contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp)) {
+                    Panel(contentPadding = PaddingValues(horizontal = 6.dp, vertical = 5.dp)) {
                         val hasToken by produceState(false, source, action) {
                             value = withContext(Dispatchers.IO) { store.vault.exists(source) }
                         }
-                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            Text(source.url, style = MaterialTheme.typography.bodyMedium)
+                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(source.url, style = MaterialTheme.typography.bodyMedium.copy(fontSize = 14.sp, lineHeight = 18.sp))
                             Text((if (source.builtin) app.t("默认源 · ", "Default · ") else "") + source.ref +
                                 if (hasToken) app.t(" · 已保存令牌", " · Token saved") else "",
-                                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.sp, lineHeight = 14.sp),
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
-                            FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                                if (source.github != null) TextButton({ current = source; action = "token" },
-                                    contentPadding = PaddingValues(horizontal = 8.dp)) {
+                            FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                itemVerticalAlignment = Alignment.CenterVertically) {
+                                if (source.github != null) MarketTextButton({ current = source; action = "token" }) {
                                     Text(app.t("管理令牌", "Manage token"), maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
                                 }
-                                if (!source.builtin) TextButton({ current = source; action = "remove" },
-                                    contentPadding = PaddingValues(horizontal = 8.dp)) {
+                                if (!source.builtin) MarketTextButton({ current = source; action = "remove" }) {
                                     Text(app.t("移除", "Remove"), color = MaterialTheme.colorScheme.error,
                                         maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
                                 }
@@ -116,13 +131,13 @@ private fun SourceManager(app: MobileApp, sources: List<PluginSource>, close: ()
                     }
                 }
                 if (hidden) item {
-                    TextButton({ app.put("pluginHideSourceWarning", false) }) { Text(app.t("恢复第三方源提示", "Restore source warnings")) }
+                    MarketTextButton({ app.put("pluginHideSourceWarning", false) }) { Text(app.t("恢复第三方源提示", "Restore source warnings")) }
                 }
             }
             LiquidIconButton({ focus.clearFocus(); action = "add" },
-                Modifier.align(Alignment.BottomEnd).padding(20.dp).size(56.dp),
-                enabled = !busy && sources.size < 32, filled = true) {
-                Icon(Icons.Rounded.Add, app.t("新增软件源", "Add source"), Modifier.size(28.dp))
+                Modifier.align(Alignment.BottomEnd).padding(10.dp).size(28.dp),
+                enabled = !busy && sources.size < 32) {
+                Icon(Icons.Rounded.Add, app.t("新增软件源", "Add source"), Modifier.size(14.dp))
             }
         }
     }
@@ -217,8 +232,11 @@ private fun MarketEntry(app: MobileApp, catalog: PluginCatalog, module: MarketMo
         Text(module.summary, style = MaterialTheme.typography.bodyMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
         if (!compatible) Text(app.t("需要应用版本 ", "Requires app ") + module.appVersion + " · API " + module.json.getInt("api_version"), color = MaterialTheme.colorScheme.error)
         if (old != null) PluginNote(app.t("已安装 ", "Installed ") + old.manifest.version)
-        FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp, androidx.compose.ui.Alignment.End)) {
-            TextButton({ details = true }) { Text(app.t("详情", "Details"), maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis) }
+        FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.End),
+            itemVerticalAlignment = Alignment.CenterVertically) {
+            MarketTextButton({ details = true }, Modifier.testTag("market-details-" + module.id)) {
+                Text(app.t("详情", "Details"), maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
+            }
             if (module.github == null) LiquidActionButton({ app.openUrl(module.repo.toString().removeSuffix(".git")) }) {
                 Text(app.t("查看源码", "View source"), maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
             }
@@ -226,8 +244,8 @@ private fun MarketEntry(app: MobileApp, catalog: PluginCatalog, module: MarketMo
                 enabled = available && compatible && newer) {
                 // Keep one content row so the glass button's own spacing does
                 // not add a second gap around the download icon.
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                    if (compatible && newer && !downloading) Icon(Icons.Rounded.Download, null, Modifier.size(18.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(3.dp), verticalAlignment = Alignment.CenterVertically) {
+                    if (compatible && newer && !downloading) Icon(Icons.Rounded.Download, null, Modifier.size(14.dp))
                     Text(when {
                         downloading -> app.t("下载中", "Downloading")
                         !compatible -> app.t("不兼容", "Incompatible")
@@ -326,8 +344,8 @@ internal fun MarketPage(app: MobileApp, loadCatalog: suspend (PluginSource) -> P
             searching = searching, open = { searching = true }, close = ::closeSearch, focus = searchFocus,
             searchAction = app.t("搜索插件", "Search plugins"),
         ) { _ ->
-            LiquidIconButton({ manage = true }, Modifier.size(40.dp), enabled = !blocked) {
-                Icon(Icons.Rounded.Tune, app.t("管理插件源", "Manage sources"))
+            LiquidIconButton({ manage = true }, Modifier.size(24.dp), enabled = !blocked) {
+                Icon(Icons.Rounded.Tune, app.t("管理插件源", "Manage sources"), Modifier.size(14.dp))
             }
         }
         if (loading || installing) AppLinearProgressIndicator(Modifier.fillMaxWidth())
@@ -337,7 +355,7 @@ internal fun MarketPage(app: MobileApp, loadCatalog: suspend (PluginSource) -> P
                 if (total > 0) AppLinearProgressIndicator(progress = { (received.toFloat() / total).coerceIn(0f, 1f) }, modifier = Modifier.fillMaxWidth())
                 else AppLinearProgressIndicator(Modifier.fillMaxWidth())
                 SettingRow(app.t("正在下载并校验", "Downloading and verifying"), (received / 1024).toString() + " KiB") {
-                    TextButton({ download?.cancel() }) { Text(app.t("取消", "Cancel")) }
+                    MarketTextButton({ download?.cancel() }) { Text(app.t("取消", "Cancel")) }
                 }
             }
         }
@@ -349,7 +367,7 @@ internal fun MarketPage(app: MobileApp, loadCatalog: suspend (PluginSource) -> P
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically) {
                     BoxWithConstraints(Modifier.weight(1f)) {
-                        val maxPillWidth = minOf(200.dp, maxWidth)
+                        val maxPillWidth = minOf(144.dp, maxWidth)
                         Box {
                             LiquidOutlinedButton({ sourceMenu = true }, Modifier.widthIn(max = maxPillWidth)
                                 .testTag("market-source-filter").semantics {
@@ -357,9 +375,10 @@ internal fun MarketPage(app: MobileApp, loadCatalog: suspend (PluginSource) -> P
                                     stateDescription = display
                                 }) {
                                 Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
-                                    Icon(Icons.Rounded.FilterList, null, Modifier.size(18.dp))
-                                    Text(display, Modifier.widthIn(max = (maxPillWidth - 74.dp).coerceAtLeast(0.dp))
-                                        .testTag("market-source-label"), style = MaterialTheme.typography.labelLarge,
+                                    Icon(Icons.Rounded.FilterList, null, Modifier.size(14.dp))
+                                    Text(display, Modifier.widthIn(max = (maxPillWidth - 52.dp).coerceAtLeast(0.dp))
+                                        .testTag("market-source-label"),
+                                        style = MaterialTheme.typography.labelLarge.copy(fontSize = 12.sp, lineHeight = 14.sp),
                                         maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
                                     MenuArrow(sourceMenu)
                                 }
@@ -372,8 +391,8 @@ internal fun MarketPage(app: MobileApp, loadCatalog: suspend (PluginSource) -> P
                             }
                         }
                     }
-                    LiquidIconButton({ refresh++ }, Modifier.size(40.dp), enabled = !loading && !blocked) {
-                        Icon(Icons.Rounded.Refresh, app.t("刷新", "Refresh"))
+                    LiquidIconButton({ refresh++ }, Modifier.size(24.dp), enabled = !loading && !blocked) {
+                        Icon(Icons.Rounded.Refresh, app.t("刷新", "Refresh"), Modifier.size(14.dp))
                     }
                 }
             }
@@ -385,13 +404,13 @@ internal fun MarketPage(app: MobileApp, loadCatalog: suspend (PluginSource) -> P
                         Text(source.key, style = MaterialTheme.typography.titleSmall)
                         Text(error, color = MaterialTheme.colorScheme.error)
                         if (catalog != null) PluginNote(app.t("正在显示缓存  ", "Showing cached results  ") + DateFormat.getDateTimeInstance().format(Date(catalog.fetched)))
-                        TextButton({ refresh++ }, enabled = !loading && !blocked) { Text(app.t("重试", "Retry")) }
+                        MarketTextButton({ refresh++ }, enabled = !loading && !blocked) { Text(app.t("重试", "Retry")) }
                     }
                 }
             }
             if (!loading && entries.isEmpty()) item { Panel {
                 Text(if (query.isEmpty()) app.t("暂时没有可用插件", "No plugins available") else app.t("没有匹配的插件", "No matching plugins"))
-                TextButton({ if (query.isEmpty()) manage = true else query = "" }, enabled = !blocked) {
+                MarketTextButton({ if (query.isEmpty()) manage = true else query = "" }, enabled = !blocked) {
                     Text(if (query.isEmpty()) app.t("管理插件源", "Manage sources") else app.t("清空搜索", "Clear search"))
                 }
             } }

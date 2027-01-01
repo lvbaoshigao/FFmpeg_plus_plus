@@ -55,7 +55,8 @@ private fun HistoryBrowser(c: AiConversation, close: () -> Unit) {
             PageHeader(c.t("历史会话", "Chat history"), onBack = close) {
                 LiquidIconButton({ delete = "" }, enabled = !busy && !entries.isNullOrEmpty()) { Icon(Icons.Rounded.DeleteSweep, c.t("清空历史", "Clear history")) }
             }
-            AppTextField(query, { query = it }, Modifier.fillMaxWidth().padding(horizontal = 16.dp), singleLine = true,
+            AppTextField(query, { query = it }, Modifier.fillMaxWidth().padding(horizontal = 16.dp), singleLine = true, compact = true,
+                compactLabel = c.t("搜索标题或模型", "Search by title or model"),
                 label = { Text(c.t("搜索标题或模型", "Search by title or model")) }, leadingIcon = { Icon(Icons.Rounded.Search, null) })
             if (busy) AppLinearProgressIndicator(Modifier.fillMaxWidth())
             val filtered = entries.orEmpty().filter { it.title.contains(query, true) || it.model.contains(query, true) }
@@ -99,7 +100,7 @@ private fun ChatSelection(c: AiConversation, current: Pair<AiProfile, AiModel>?,
         // and keeps large provider catalogs out of the menu's intrinsic measurement.
         Column(Modifier.width(300.dp).padding(horizontal = 8.dp)) {
             AppTextField(search, { search = it }, label = { Text(c.t("搜索模型", "Search models")) },
-                singleLine = true, modifier = Modifier.fillMaxWidth())
+                singleLine = true, compact = true, compactLabel = c.t("搜索模型", "Search models"), modifier = Modifier.fillMaxWidth())
             val matches = remember(profiles, search) {
                 profiles.mapNotNull { p ->
                     val models = p.models.filter { it.chat && (it.id.contains(search, true) ||
@@ -264,7 +265,7 @@ private fun Composer(c: AiConversation, configured: Boolean) {
     val left = c.app.settings.optString("mobileBottomActionSide", "right") == "left"
     val canSend = !c.picking && (c.input.isNotBlank() || c.files.isNotEmpty())
     @Composable fun Submit() {
-        LiquidIconButton({ if (c.busy) c.stop() else c.send() }, modifier = Modifier.size(48.dp), enabled = c.busy || canSend, filled = true) {
+        LiquidIconButton({ if (c.busy) c.stop() else c.send() }, modifier = Modifier.size(28.dp), enabled = c.busy || canSend, filled = true) {
             Icon(if (c.busy) Icons.Rounded.Stop else Icons.AutoMirrored.Rounded.Send,
                 if (c.busy) c.t("停止生成", "Stop") else c.t("发送", "Send"))
         }

@@ -170,10 +170,9 @@ fun CreditsPage(app: MobileApp) {
                         }
                         Text(app.t(project.zh, project.en), color = MaterialTheme.colorScheme.onSurfaceVariant)
                         SelectionContainer { Text(project.url, style = MaterialTheme.typography.bodySmall) }
-                        TextButton(onClick = { app.openUrl(project.url) }, modifier = Modifier.align(Alignment.End).heightIn(min = 48.dp)) {
-                            Icon(Icons.AutoMirrored.Filled.OpenInNew, null, Modifier.size(18.dp))
-                            Spacer(Modifier.width(8.dp))
-                            Text(app.t("打开项目", "Open project"))
+                        LiquidActionButton(onClick = { app.openUrl(project.url) }, modifier = Modifier.align(Alignment.End)) {
+                            Icon(Icons.AutoMirrored.Filled.OpenInNew, null, Modifier.size(14.dp))
+                            Text(app.t("打开项目", "Open project"), maxLines = 1, softWrap = false)
                         }
                     }
                 }

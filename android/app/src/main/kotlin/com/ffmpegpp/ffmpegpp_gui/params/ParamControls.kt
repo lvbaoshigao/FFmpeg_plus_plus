@@ -16,7 +16,9 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import kotlin.math.round
 import kotlin.math.roundToInt
 import kotlinx.coroutines.CancellationException
@@ -184,11 +186,13 @@ internal fun ParamForm.NumberField(
                 contentDescription = title,
             )
         }
-        if (presets.isNotEmpty()) FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        if (presets.isNotEmpty()) FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             presets.forEach { choice ->
                 val n = choice.toDouble()
-                AppFilterChip(value == n, { entry = format(n); send(n) }, { Text(format(n)) },
-                    Modifier.heightIn(min = 48.dp))
+                AppFilterChip(value == n, { entry = format(n); send(n) }, {
+                    Text(format(n), maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis,
+                        style = MaterialTheme.typography.labelLarge.copy(fontSize = 12.sp, lineHeight = 14.sp))
+                }, Modifier.heightIn(min = 24.dp))
             }
         }
     }
@@ -229,11 +233,11 @@ internal fun ParamForm.FileField(name: String, zh: String, en: String, images: B
                 try {
                     if (tree) directory.launch(null) else file.launch(arrayOf(if (images) "image/*" else "*/*"))
                 } catch (_: Exception) { app.toast(t("无法打开文件选择器", "Could not open document picker")) }
-            }, enabled = !busy) { Icon(Icons.Outlined.FolderOpen, t("选择", "Choose ") + title) }
+            }, enabled = !busy) { Icon(Icons.Outlined.FolderOpen, t("选择", "Choose ") + title, Modifier.size(14.dp)) }
         },
         trailingIcon = if (current.isNotBlank()) {{
             LiquidIconButton(onClick = { set(name, "") }, enabled = !busy) {
-                Icon(Icons.Outlined.Clear, t("清除", "Clear ") + title)
+                Icon(Icons.Outlined.Clear, t("清除", "Clear ") + title, Modifier.size(14.dp))
             }
         }} else null,
         supportingText = if (missing) {{ Text(t("请选择文件", "Choose a file")) }} else null)

@@ -18,8 +18,10 @@ import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 
 @Composable
 internal fun AppSegments(labels: List<String>, selectedIndex: Int, onSelect: (Int) -> Unit) {
@@ -31,24 +33,25 @@ internal fun AppSegments(labels: List<String>, selectedIndex: Int, onSelect: (In
     val position by animateFloatAsState(selectedIndex.toFloat(),
         if (LocalMotionDisabled.current) snap() else spring(dampingRatio = .78f, stiffness = 510f),
         label = "segment selection")
-    // The labels stay put while the selection slides underneath. Keep a full 48dp hit area.
-    Box(Modifier.fillMaxWidth().selectableGroup()) {
-        val track = Modifier.matchParentSize().padding(vertical = 4.dp)
+    // Measure the small face directly; selection movement never changes its layout.
+    Box(Modifier.width(IntrinsicSize.Min).selectableGroup()) {
+        val track = Modifier.matchParentSize().padding(vertical = 2.dp)
         Box(if (glass) track.glassButtonFace(colors.surfaceVariant.copy(alpha = .42f), enabled = true)
             else track.background(colors.surfaceVariant, CircleShape)) {
             Box(Modifier.fillMaxWidth(1f / labels.size).fillMaxHeight().graphicsLayer {
                 translationX = size.width * position * direction
-            }.padding(3.dp).shadow(2.dp, CircleShape).background(selection, CircleShape))
+            }.padding(1.5.dp).shadow(1.dp, CircleShape).background(selection, CircleShape))
         }
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             labels.forEachIndexed { index, label ->
                 val selected = selectedIndex == index
-                Box(Modifier.weight(1f).heightIn(min = 48.dp)
+                Box(Modifier.weight(1f).heightIn(min = 24.dp)
                     .rowSelectable(selected, Role.Tab, CircleShape) { onSelect(index) }
-                    .padding(horizontal = 6.dp, vertical = 9.dp), contentAlignment = Alignment.Center) {
+                    .padding(horizontal = 6.dp, vertical = 3.dp), contentAlignment = Alignment.Center) {
                     Text(label, textAlign = TextAlign.Center,
                         color = if (selected) colors.primary else colors.onSurfaceVariant,
-                        style = if (selected) MaterialTheme.typography.titleSmall else MaterialTheme.typography.labelLarge)
+                        maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis,
+                        style = MaterialTheme.typography.labelLarge.copy(fontSize = 12.sp, lineHeight = 14.sp))
                 }
             }
         }

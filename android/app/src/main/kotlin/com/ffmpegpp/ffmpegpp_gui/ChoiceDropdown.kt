@@ -20,9 +20,11 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import kotlin.math.roundToInt
 
 /** Keep one keyboard and touch target for the whole row. The popup belongs to the
@@ -73,16 +75,17 @@ internal fun SelectionField(
     val highlight = open || focused
     val foreground = if (available) colors.onSurface else colors.onSurface.copy(alpha = .38f)
     ExposedDropdownMenuBox(open, { if (available) open = it }, modifier.fillMaxWidth()) {
-        Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).semantics(mergeDescendants = true) {
+        Row(Modifier.fillMaxWidth().heightIn(min = 36.dp).semantics(mergeDescendants = true) {
             if (!available) disabled()
             else if (open) collapse { open = false; true }
             else expand { open = true; true }
         }.menuAnchor(ExposedDropdownMenuAnchorType.PrimaryNotEditable, enabled = available)
-            .onFocusChanged { focused = it.isFocused }.focusable(available, interaction).padding(horizontal = 4.dp),
-            horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f).padding(vertical = 6.dp)) {
-                Text(title, style = MaterialTheme.typography.bodyLarge, color = foreground)
-                if (!hint.isNullOrBlank()) Text(hint, style = MaterialTheme.typography.bodySmall,
+            .onFocusChanged { focused = it.isFocused }.focusable(available, interaction).padding(horizontal = 2.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f).padding(vertical = 3.dp)) {
+                Text(title, style = MaterialTheme.typography.bodyLarge.copy(fontSize = 14.sp, lineHeight = 18.sp),
+                    color = foreground, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
+                if (!hint.isNullOrBlank()) Text(hint, style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.sp, lineHeight = 14.sp),
                     color = colors.onSurfaceVariant)
             }
             val density = LocalDensity.current
@@ -92,18 +95,18 @@ internal fun SelectionField(
                 val cap = (constraints.maxWidth * fieldFraction).roundToInt().coerceAtLeast(constraints.minWidth)
                 val field = measurable.measure(constraints.copy(maxWidth = cap))
                 layout(field.width, field.height) { field.placeRelative(0, 0) }
-            }.widthIn(min = 136.dp, max = 224.dp).width(IntrinsicSize.Max).onSizeChanged { width = it.width }) {
+            }.widthIn(min = 68.dp, max = 160.dp).width(IntrinsicSize.Max).onSizeChanged { width = it.width }) {
                 val panel = if (glass) MaterialTheme.shapes.medium else RoundedCornerShape(16.dp)
                 val field = MaterialTheme.shapes.medium
                 val surface = if (glass) Modifier.glassChoiceFace(field, highlight, available) else Modifier
                     .background(if (available) colors.surfaceContainerHighest else colors.onSurface.copy(alpha = .06f), field)
                     .border(if (highlight) 2.dp else 1.dp,
                         if (highlight) colors.primary else colors.outlineVariant.copy(alpha = .60f), field)
-                Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).then(surface)
-                    .padding(start = 16.dp, end = 12.dp, top = 8.dp, bottom = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(display, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge,
-                        color = foreground, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                Row(Modifier.fillMaxWidth().heightIn(min = 28.dp).testTag("selection-field-value").then(surface)
+                    .padding(start = 8.dp, end = 6.dp, top = 3.dp, bottom = 3.dp),
+                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(display, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge.copy(fontSize = 12.sp, lineHeight = 16.sp),
+                        color = foreground, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
                     CompositionLocalProvider(LocalContentColor provides when {
                         !available -> foreground
                         highlight -> colors.primary

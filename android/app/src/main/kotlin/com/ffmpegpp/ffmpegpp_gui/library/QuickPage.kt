@@ -200,7 +200,7 @@ fun QuickPage(app: MobileApp) {
                 @Composable fun Step() {
                     SettingRow((i + 1).toString() + ". " + custom.ifBlank { label },
                         if (custom.isBlank()) null else label, { selected = i }) {
-                        Icon(Icons.Rounded.Tune, app.t("参数", "Parameters"), Modifier.size(20.dp), tint = MaterialTheme.colorScheme.primary)
+                        Icon(Icons.Rounded.Tune, app.t("参数", "Parameters"), Modifier.size(14.dp), tint = MaterialTheme.colorScheme.primary)
                     }
                 }
                 @Composable fun Actions() {
@@ -240,8 +240,8 @@ fun QuickPage(app: MobileApp) {
             item("add") {
                 Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
                     LiquidPrimaryButton({ catalog = true }, if (glass) Modifier else Modifier.fillMaxWidth(), enabled = !edit.saving) {
-                        Icon(Icons.Rounded.Add, null, Modifier.size(20.dp))
-                        Spacer(Modifier.width(6.dp))
+                        Icon(Icons.Rounded.Add, null, Modifier.size(14.dp))
+                        Spacer(Modifier.width(3.dp))
                         Text(app.t("添加处理节点", "Add processing step"))
                     }
                 }
@@ -253,7 +253,7 @@ fun QuickPage(app: MobileApp) {
                 }
             } }
             if (edit.live) item("queue") {
-                LiquidOutlinedButton({ save(true) }, Modifier.fillMaxWidth().heightIn(min = 48.dp), enabled = enabled) {
+                LiquidOutlinedButton({ save(true) }, Modifier.fillMaxWidth().heightIn(min = 26.dp), enabled = enabled) {
                     Text(app.t("应用并加入队列", "Apply and queue"))
                 }
             }
@@ -266,7 +266,7 @@ fun QuickPage(app: MobileApp) {
         AppAlertDialog(onDismissRequest = { catalog = false }, title = { Text(app.t("添加处理节点", "Add step")) }, text = {
             Column {
                 AppTextField(query, { query = it }, label = { Text(app.t("搜索可用节点", "Search available steps")) },
-                    singleLine = true, modifier = Modifier.fillMaxWidth())
+                    singleLine = true, compact = true, compactLabel = app.t("搜索可用节点", "Search available steps"), modifier = Modifier.fillMaxWidth())
                 if (visible.isEmpty()) Text(app.t("没有匹配的节点，请检查顺序或搜索词。", "Check the step order or search term."),
                     Modifier.padding(vertical = 12.dp))
                 LazyColumn(Modifier.heightIn(max = 410.dp)) {

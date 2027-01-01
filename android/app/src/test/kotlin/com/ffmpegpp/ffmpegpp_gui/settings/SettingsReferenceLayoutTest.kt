@@ -84,8 +84,10 @@ class SettingsReferenceLayoutTest {
 
     private fun roundAction(label: String): SemanticsNodeInteraction {
         val action = compose.onNodeWithContentDescription(label).assertIsDisplayed()
-            .assertTouchWidthIsEqualTo(48.dp).assertTouchHeightIsEqualTo(48.dp)
+            .assertWidthIsEqualTo(28.dp).assertHeightIsEqualTo(28.dp)
         val bounds = action.fetchSemanticsNode().boundsInRoot
+        val touch = action.fetchSemanticsNode().touchBoundsInRoot
+        assertTrue("$label keeps a touch region at least as large as its face", touch.width >= bounds.width && touch.height >= bounds.height)
         assertEquals("$label must have a round, square footprint", bounds.width, bounds.height, 1f)
         return action
     }
@@ -112,7 +114,7 @@ class SettingsReferenceLayoutTest {
             compose.onNodeWithText(label).assertIsDisplayed().fetchSemanticsNode().boundsInRoot
         }
         val minimumWidth = view.width * .75f
-        val maximumHeight = with(compose.density) { 80.dp.toPx() }
+        val maximumHeight = with(compose.density) { 56.dp.toPx() }
         rows.forEach { row ->
             assertTrue("Settings rows must use the page width", row.width >= minimumWidth)
             assertTrue("Settings rows must stay compact", row.height <= maximumHeight)
@@ -128,6 +130,48 @@ class SettingsReferenceLayoutTest {
         compose.onNodeWithContentDescription("关闭搜索").performClick()
         compose.onNode(hasSetTextAction()).assertDoesNotExist()
         compose.onNodeWithText("语言").assertIsDisplayed()
+    }
+
+    @Test @Config(qualifiers = "w320dp-h700dp-xhdpi")
+    fun settingsCardsPassUnderFloatingTitleAndSearchAtLargeFont() {
+        settings(fontSize = 21)
+        val header = compose.onNodeWithTag("settings-floating-header").fetchSemanticsNode().boundsInRoot
+        val list = compose.onNodeWithTag("settings-list")
+        val viewport = list.fetchSemanticsNode().boundsInRoot
+        assertTrue("The settings viewport must extend behind the floating header", viewport.top <= header.top)
+        val title = compose.onNodeWithText("设置", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+        val language = compose.onNodeWithText("语言")
+        val row = language.fetchSemanticsNode().boundsInRoot
+        val overlap = with(compose.density) { 24.dp.toPx() }
+        list.scrollBy(row.top - header.bottom + overlap)
+        val moved = language.fetchSemanticsNode().boundsInRoot
+        assertTrue("Rows must enter the header region instead of being clipped below it", moved.top < header.bottom)
+        assertTrue("The partly covered row continues into the visible content", moved.bottom > header.bottom)
+        assertEquals("The title stays anchored while the list scrolls behind it", title,
+            compose.onNodeWithText("设置", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot)
+        capture("kotlin-settings-top-immersive")
+        roundAction("搜索设置").performClick()
+        compose.onNode(hasSetTextAction()).assertIsDisplayed().performTextInput("壁纸")
+        // A matched detail hint can repeat the destination label in another result.
+        compose.onAllNodesWithText("背景").onFirst().assertIsDisplayed()
+        capture("kotlin-settings-top-immersive-search")
+        compose.onNodeWithContentDescription("关闭搜索").performClick()
+        roundAction("搜索设置")
+    }
+
+    @Test fun settingsDetailsKeepFloatingBackAndTitleAboveTheirScrollViewport() {
+        settings()
+        compose.onNodeWithText("主题与卡片").performClick()
+        compose.onAllNodesWithTag("selection-field-value", useUnmergedTree = true).onFirst().assertHeightIsEqualTo(28.dp)
+        val title = compose.onNodeWithText("主题与卡片", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+        val header = compose.onNodeWithTag("settings-floating-header").fetchSemanticsNode().boundsInRoot
+        val content = compose.onNodeWithTag("settings-detail-content")
+        assertTrue("Detail cards also scroll beneath the floating title", content.fetchSemanticsNode().boundsInRoot.top <= header.top)
+        content.scrollBy(with(compose.density) { 140.dp.toPx() })
+        assertEquals(title, compose.onNodeWithText("主题与卡片", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot)
+        capture("kotlin-settings-detail-top-immersive")
+        roundAction("返回").performClick()
+        compose.onNodeWithTag("settings-list").assertIsDisplayed()
     }
 
     private fun emptyCatalog(source: PluginSource): PluginCatalog {
@@ -159,9 +203,11 @@ class SettingsReferenceLayoutTest {
         compose.onNode(hasSetTextAction()).assertDoesNotExist()
         singleLine("管理插件源")
         custom.forEach { compose.onNodeWithText(it.url).assertIsDisplayed() }
+        compose.onAllNodesWithText("管理令牌").onFirst().assertHeightIsEqualTo(24.dp)
+        compose.onAllNodesWithText("移除").onFirst().assertHeightIsEqualTo(24.dp)
         roundAction("搜索插件源")
         val add = compose.onNodeWithContentDescription("新增软件源").assertIsDisplayed()
-            .assertTouchWidthIsEqualTo(56.dp).assertTouchHeightIsEqualTo(56.dp)
+            .assertWidthIsEqualTo(28.dp).assertHeightIsEqualTo(28.dp)
         val addBounds = add.fetchSemanticsNode().boundsInRoot
         assertEquals(addBounds.width, addBounds.height, 1f)
         assertTrue("The add action must float at the lower right", addBounds.left > view.width * .7f && addBounds.top > view.height * .7f)
@@ -223,8 +269,13 @@ class SettingsReferenceLayoutTest {
         singleLine("关于 FFmpeg++")
         val brandHeight = compose.onNodeWithTag("about-brand", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot.height
         val cards = compose.onNodeWithTag("about-cards")
-        cards.scrollBy(brandHeight + 20f)
+        cards.scrollBy(brandHeight + with(compose.density) { 48.dp.toPx() })
         compose.onNodeWithText("FFmpeg++").assertDoesNotExist()
+        val header = compose.onNodeWithTag("settings-floating-header").fetchSemanticsNode().boundsInRoot
+        assertTrue("About cards continue behind the floating page title",
+            cards.fetchSemanticsNode().boundsInRoot.top <= header.top)
+        assertTrue("The former header strip cannot clip the first action card",
+            compose.onNodeWithText("检查更新").fetchSemanticsNode().boundsInRoot.top < header.bottom)
         capture("kotlin-about-glass-scrolled")
         cards.performScrollToIndex(0)
         compose.onNodeWithText("FFmpeg++").assertIsDisplayed()

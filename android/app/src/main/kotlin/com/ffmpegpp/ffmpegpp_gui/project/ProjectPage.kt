@@ -266,7 +266,7 @@ fun ProjectPage(app: MobileApp) {
                 }
                 ProjectMenu(app.t("批量操作", "Selection actions"), selectionActions)
             } else if (!compact) {
-                LiquidIconButton(onClick = { addFiles() }, filled = true) { Icon(Icons.Outlined.Add, app.t("添加文件", "Add files")) }
+                LiquidIconButton(onClick = { addFiles() }) { Icon(Icons.Outlined.Add, app.t("添加文件", "Add files")) }
                 ProjectMenu(app.t("项目操作", "Project actions"), rootActions)
             }
             if (queueHidden) ProjectQueueProgress(app)

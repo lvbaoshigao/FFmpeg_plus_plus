@@ -1,10 +1,14 @@
 package com.ffmpegpp.ffmpegpp_gui
 
 import androidx.compose.foundation.layout.*
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.key
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import org.json.JSONArray
 
 @Composable
@@ -190,11 +194,13 @@ private fun ParamForm.VideoFilters() {
     val array = p.optJSONArray("presets") ?: JSONArray()
     val selected = (0 until array.length()).map { array.optString(it) }
     Section("选择滤镜（可多选）", "Select one or more filters")
-    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
         for ((id, label) in filters) key(id) {
             val checked = id in selected
             AppFilterChip(checked, { set("presets", JSONArray(if (checked) selected - id else selected + id)) },
-                { androidx.compose.material3.Text(label) }, Modifier.heightIn(min = 48.dp))
+                { Text(label, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis,
+                    style = MaterialTheme.typography.labelLarge.copy(fontSize = 12.sp, lineHeight = 14.sp)) },
+                Modifier.heightIn(min = 24.dp))
         }
     }
     if (selected.isEmpty()) Note("未选择滤镜，画面保持不变。", "No filters selected. The frame will be unchanged.")

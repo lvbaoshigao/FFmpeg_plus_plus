@@ -29,6 +29,8 @@ import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.sp
 
 internal val LocalHeaderAction = staticCompositionLocalOf { false }
 
@@ -157,16 +159,17 @@ internal fun GlassTextButton(
         tone == ActionTone.Outlined -> colors.primary
         else -> colors.onPrimaryContainer
     }
-    CompositionLocalProvider(LocalContentColor provides ink, LocalTextStyle provides MaterialTheme.typography.labelLarge) {
+    CompositionLocalProvider(LocalContentColor provides ink,
+        LocalTextStyle provides MaterialTheme.typography.labelLarge.copy(fontSize = 12.sp, lineHeight = 14.sp)) {
         Row(
-            modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+            modifier.sizeIn(minWidth = 24.dp, minHeight = 24.dp)
                 .clickable(source, indication = null, enabled = enabled, role = Role.Button, onClick = onClick)
-                .wrapContentHeight().heightIn(min = if (primary) 38.dp else 36.dp)
+                .wrapContentHeight().heightIn(min = if (primary) 26.dp else 24.dp)
                 .glassPress(source, enabled, squeeze = true)
                 .glassButtonFace(tint, enabled, primary, outlined = tone == ActionTone.Outlined)
                 .clip(CircleShape).indication(source, ripple())
-                .padding(horizontal = if (primary) 16.dp else 12.dp, vertical = 6.dp),
-            horizontalArrangement = Arrangement.spacedBy(if (primary) 0.dp else 6.dp, Alignment.CenterHorizontally),
+                .padding(horizontal = if (primary) 8.dp else 6.dp, vertical = 3.dp),
+            horizontalArrangement = Arrangement.spacedBy(if (primary) 0.dp else 3.dp, Alignment.CenterHorizontally),
             verticalAlignment = Alignment.CenterVertically,
             content = content,
         )
@@ -183,8 +186,12 @@ internal fun LiquidPrimaryButton(
     if (LocalStyle.current == Appearance.Glass) GlassTextButton(onClick, modifier, enabled, ActionTone.Primary, content)
     else {
         val source = remember { MutableInteractionSource() }
-        Button(onClick, modifier.wrapContentHeight().heightIn(min = 38.dp).monetPress(source, enabled), enabled,
-            interactionSource = source, contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp), content = content)
+        CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides Dp.Unspecified) {
+            Button(onClick, modifier.defaultMinSize(minWidth = 28.dp, minHeight = 26.dp).monetPress(source, enabled), enabled,
+                interactionSource = source, contentPadding = PaddingValues(horizontal = 8.dp, vertical = 3.dp)) {
+                ProvideTextStyle(MaterialTheme.typography.labelLarge.copy(fontSize = 12.sp, lineHeight = 14.sp)) { content() }
+            }
+        }
     }
 }
 
@@ -198,12 +205,16 @@ internal fun LiquidIconButton(
     content: @Composable () -> Unit,
 ) {
     val source = remember { MutableInteractionSource() }
+    val target = modifier.size(28.dp)
+    val compactIcon: @Composable () -> Unit = { Box(Modifier.size(14.dp), contentAlignment = Alignment.Center) { content() } }
     if (LocalStyle.current != Appearance.Glass) {
-        val face = modifier.monetPress(source, enabled)
-        when {
-            filled -> FilledIconButton(onClick, face, enabled, interactionSource = source, content = content)
-            tonal -> FilledTonalIconButton(onClick, face, enabled, interactionSource = source, content = content)
-            else -> IconButton(onClick, face, enabled, interactionSource = source, content = content)
+        val face = target.monetPress(source, enabled)
+        CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides Dp.Unspecified) {
+            when {
+                filled -> FilledIconButton(onClick, face, enabled, interactionSource = source, content = compactIcon)
+                tonal -> FilledTonalIconButton(onClick, face, enabled, interactionSource = source, content = compactIcon)
+                else -> IconButton(onClick, face, enabled, interactionSource = source, content = compactIcon)
+            }
         }
         return
     }
@@ -214,21 +225,23 @@ internal fun LiquidIconButton(
         else -> colors.surface.copy(alpha = .57f)
     }
     val grouped = LocalHeaderAction.current
-    IconButton(onClick, modifier.glassPress(source, enabled && !grouped), enabled, interactionSource = source) {
-        when {
-            grouped -> {
-                val ink = if (enabled && filled) colors.primary else LocalContentColor.current
-                CompositionLocalProvider(LocalContentColor provides ink) {
-                    Box(Modifier.graphicsLayer { scaleX = .88f; scaleY = .88f }) { content() }
+    CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides Dp.Unspecified) {
+        IconButton(onClick, target.glassPress(source, enabled && !grouped), enabled, interactionSource = source) {
+            when {
+                grouped -> {
+                    val ink = if (enabled && filled) colors.primary else LocalContentColor.current
+                    CompositionLocalProvider(LocalContentColor provides ink) {
+                        compactIcon()
+                    }
                 }
-            }
-            filled || tonal -> {
-                val ink = if (!enabled) LocalContentColor.current else if (filled) colors.onPrimary else colors.onSurface
-                Box(Modifier.size(38.dp).glassButtonFace(tint, enabled, filled), contentAlignment = Alignment.Center) {
-                    CompositionLocalProvider(LocalContentColor provides ink, content = content)
+                filled || tonal -> {
+                    val ink = if (!enabled) LocalContentColor.current else if (filled) colors.onPrimary else colors.onSurface
+                    Box(Modifier.fillMaxSize().glassButtonFace(tint, enabled, filled), contentAlignment = Alignment.Center) {
+                        CompositionLocalProvider(LocalContentColor provides ink, content = compactIcon)
+                    }
                 }
+                else -> compactIcon()
             }
-            else -> content()
         }
     }
 }

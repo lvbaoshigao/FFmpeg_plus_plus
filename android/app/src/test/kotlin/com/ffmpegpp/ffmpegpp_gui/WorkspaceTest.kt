@@ -174,9 +174,9 @@ class WorkspaceTest {
         compose.onNodeWithContentDescription("配置库").assertDoesNotExist()
         val project = compose.onNodeWithContentDescription("项目")
         val settings = compose.onNodeWithContentDescription("设置")
-        project.assertIsDisplayed().assertWidthIsAtLeast(48.dp)
+        project.assertIsDisplayed().assertWidthIsAtLeast(28.dp)
         settings.assertIsSelected()
-        assertTrue(project.fetchSemanticsNode().boundsInRoot.width <= with(compose.density) { 124.dp.toPx() })
+        assertTrue(project.fetchSemanticsNode().boundsInRoot.width <= with(compose.density) { 62.dp.toPx() })
         compose.runOnIdle { app.put("pluginsEnabled", true) }
         option("插件").assertIsOn().performClick().assertIsOff()
         compose.onNodeWithContentDescription("插件").assertDoesNotExist()
@@ -276,7 +276,10 @@ class WorkspaceTest {
         val last = settings.assertIsDisplayed().fetchSemanticsNode().boundsInRoot
         assertTrue(first.left - bounds.left >= with(compose.density) { 20.dp.toPx() })
         assertEquals(first.left - bounds.left, bounds.right - last.right, 1f)
-        assertTrue(bounds.bottom - last.bottom >= with(compose.density) { 12.dp.toPx() })
+        val bottomGap = bounds.bottom - last.bottom
+        assertTrue("The compact dock must retain a small floating inset",
+            bottomGap >= with(compose.density) { 4.dp.toPx() } &&
+                bottomGap <= with(compose.density) { 8.dp.toPx() })
         compose.onNodeWithContentDescription("队列 · 42%").assertDoesNotExist()
         compose.onNodeWithContentDescription("队列").assertDoesNotExist()
         compose.onNodeWithContentDescription("任务进度").assertIsDisplayed().assert(hasStateDescription("处理中 · 42%"))
@@ -572,7 +575,7 @@ class WorkspaceTest {
         }
         pill.assertDoesNotExist()
         compose.runOnIdle { app.put("mobileNavShowQueue", false) }
-        val pillBounds = pill.assertIsDisplayed().assertHeightIsAtLeast(48.dp).assertWidthIsAtLeast(48.dp)
+        val pillBounds = pill.assertIsDisplayed().assertHeightIsAtLeast(24.dp).assertWidthIsAtLeast(24.dp)
             .assert(hasStateDescription("处理中 · 42%")).fetchSemanticsNode().boundsInRoot
         val menu = compose.onNodeWithContentDescription("项目操作").fetchSemanticsNode().boundsInRoot
         assertTrue(pillBounds.left >= menu.right && pillBounds.top < menu.bottom)
@@ -800,8 +803,8 @@ class WorkspaceTest {
             app.go("queue")
         }
         val controls = listOf("暂停全部", "停止全部", "队列操作").map {
-            compose.onNodeWithContentDescription(it).assertTouchWidthIsEqualTo(48.dp)
-                .assertTouchHeightIsEqualTo(48.dp).fetchSemanticsNode().touchBoundsInRoot
+            compose.onNodeWithContentDescription(it).assertWidthIsEqualTo(28.dp)
+                .assertHeightIsEqualTo(28.dp).fetchSemanticsNode().boundsInRoot
         }
         assertTrue(controls.zipWithNext().all { (a, b) -> a.right <= b.left })
         compose.onRoot().performTouchInput { swipe(controls.first().center, controls[1].center, 180) }
@@ -902,9 +905,16 @@ class WorkspaceTest {
         }
         val title = compose.onNodeWithText("0 个文件").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
         val buttons = listOf("搜索文件和容器", "添加文件", "项目操作", "任务进度").map {
-            // Each action keeps its own 48dp target inside the shared capsule.
-            compose.onNodeWithContentDescription(it).assertIsDisplayed().assertTouchWidthIsEqualTo(48.dp)
-                .assertTouchHeightIsEqualTo(48.dp).fetchSemanticsNode().touchBoundsInRoot
+            // Each action keeps its own compact target inside the shared capsule.
+            val action = compose.onNodeWithContentDescription(it).assertIsDisplayed()
+            if (it == "任务进度") {
+                val bounds = action.assertHeightIsEqualTo(24.dp).assertWidthIsAtLeast(24.dp)
+                    .fetchSemanticsNode().boundsInRoot
+                assertTrue("The status pill must stay within half its former 90dp width",
+                    bounds.width <= with(compose.density) { 45.dp.toPx() } + 1f)
+                bounds
+            } else action.assertWidthIsEqualTo(28.dp).assertHeightIsEqualTo(28.dp)
+                .fetchSemanticsNode().boundsInRoot
         }
         assertTrue(title.right <= buttons.first().left)
         assertTrue(buttons.zipWithNext().all { (a, b) -> a.right <= b.left })
@@ -916,10 +926,10 @@ class WorkspaceTest {
     }
 
     @Test @Config(qualifiers = "w320dp-h640dp-mdpi")
-    fun fiveGlassTabsKeepFullTouchTargetsAtLargeFontSize() = checkFiveTabs(monet = false)
+    fun fiveGlassTabsKeepCompactTargetsAtLargeFontSize() = checkFiveTabs(monet = false)
 
     @Test @Config(qualifiers = "w320dp-h640dp-mdpi")
-    fun fiveMonetTabsKeepFullTouchTargetsAtLargeFontSize() = checkFiveTabs(monet = true)
+    fun fiveMonetTabsKeepCompactTargetsAtLargeFontSize() = checkFiveTabs(monet = true)
 
     private fun checkFiveTabs(monet: Boolean) {
         val app = launch()
@@ -931,13 +941,13 @@ class WorkspaceTest {
             app.put("colorMode", "dark")
         }
         val tabs = listOf("项目", "队列", "配置库", "设置", "插件").map { compose.onNodeWithContentDescription(it) }
-        val bounds = tabs.map { it.assertIsDisplayed().assertWidthIsAtLeast(48.dp).assertHeightIsAtLeast(48.dp)
+        val bounds = tabs.map { it.assertIsDisplayed().assertWidthIsAtLeast(28.dp).assertHeightIsAtLeast(28.dp)
             .fetchSemanticsNode().boundsInRoot }
         assertTrue(bounds.zipWithNext().all { (left, right) -> left.right <= right.left })
         capture(if (monet) "monet-project-compact" else "project-compact-dark")
         tabs.last().performClick().assertIsSelected()
         compose.runOnIdle { app.put("mobileNavHideLabels", true) }
-        tabs.last().assertIsSelected().assertHeightIsAtLeast(48.dp)
+        tabs.last().assertIsSelected().assertHeightIsAtLeast(24.dp)
         tabs.first().performClick().assertIsSelected()
     }
 
@@ -1014,7 +1024,7 @@ class WorkspaceTest {
             val field = compose.onNode(hasSetTextAction()).assertIsDisplayed().assertIsFocused()
                 .fetchSemanticsNode().boundsInRoot
             val close = compose.onNodeWithContentDescription("关闭搜索").assertIsDisplayed()
-                .assertTouchWidthIsEqualTo(48.dp).assertTouchHeightIsEqualTo(48.dp)
+                .assertWidthIsEqualTo(28.dp).assertHeightIsEqualTo(28.dp)
             val end = close.fetchSemanticsNode().boundsInRoot
             assertTrue(field.left < position.x && field.right < end.left)
             assertEquals(position.y, end.center.y, 1f)

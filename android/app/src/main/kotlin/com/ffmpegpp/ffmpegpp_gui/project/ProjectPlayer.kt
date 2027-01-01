@@ -317,7 +317,7 @@ internal fun ProjectPlayback(app: MobileApp, item: MediaItem) {
         LiquidIconButton(onClick = { playback.seek(playback.position - 10_000); resumeAt = playback.position }, enabled = duration > 0) {
             Icon(Icons.Outlined.Replay10, app.t("后退 10 秒", "Back 10 seconds"))
         }
-        LiquidActionButton(onClick = playback::toggle, enabled = playback.prepared, modifier = Modifier.heightIn(min = 52.dp)) {
+        LiquidIconButton(onClick = playback::toggle, enabled = playback.prepared, filled = true) {
             if (playback.playing) Icon(Icons.Outlined.Pause, app.t("暂停", "Pause"))
             else Icon(Icons.Outlined.PlayArrow, app.t("播放", "Play"))
         }

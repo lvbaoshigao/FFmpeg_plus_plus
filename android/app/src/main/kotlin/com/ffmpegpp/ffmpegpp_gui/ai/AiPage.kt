@@ -115,7 +115,8 @@ fun AiPage(app: MobileApp) {
                 }
                 if (profiles.isNotEmpty()) {
                     AppTextField(query, { query = it }, label = { Text(app.t("搜索提供商、模型或分组", "Find provider, model or group")) },
-                        leadingIcon = { Icon(Icons.Rounded.Search, null) }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                        leadingIcon = { Icon(Icons.Rounded.Search, null) }, singleLine = true, compact = true,
+                        compactLabel = app.t("搜索提供商、模型或分组", "Find provider, model or group"), modifier = Modifier.fillMaxWidth())
                 }
             }
             if (visible.isEmpty()) item {

@@ -8,16 +8,16 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.wrapContentHeight
+import androidx.compose.foundation.interaction.collectIsFocusedAsState
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
@@ -26,13 +26,20 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.hideFromAccessibility
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import kotlin.math.ceil
 
 // Keep the native field in charge of focus, IME, error and floating-label
 // transitions. Drawing a layer on its outer Modifier would cover the hint too.
@@ -56,8 +63,56 @@ internal fun AppTextField(
     maxLines: Int = if (singleLine) 1 else Int.MAX_VALUE,
     minLines: Int = 1,
     shape: Shape = MaterialTheme.shapes.medium,
+    compact: Boolean = false,
+    compactLabel: String? = null,
 ) {
     val colors = MaterialTheme.colorScheme
+    if (compact && singleLine) {
+        val source = remember { MutableInteractionSource() }
+        val focused by source.collectIsFocusedAsState()
+        val ink = if (enabled) colors.onSurface else colors.onSurface.copy(alpha = .45f)
+        val edge = if (isError) colors.error else if (focused) colors.primary else colors.outlineVariant
+        val textStyle = MaterialTheme.typography.bodyMedium.copy(fontSize = 12.sp, lineHeight = 16.sp, color = ink)
+        val measurer = rememberTextMeasurer()
+        val measuredLine = measurer.measure("Hg国" + compactLabel.orEmpty(), textStyle, maxLines = 1, softWrap = false)
+        // CJK fallback metrics can extend a fractional pixel below the rounded text size.
+        val linePixels = ceil(maxOf(measuredLine.multiParagraph.height, measuredLine.size.height.toFloat())).toInt()
+        val lineHeight = with(LocalDensity.current) { linePixels.toDp() }
+        val faceHeight = maxOf(28.dp, lineHeight + 6.dp)
+        Column(modifier) {
+            // Constrain the field itself; its internal text minimum must not restore a tall search face.
+            BasicTextField(value, onValueChange, Modifier.fillMaxWidth().height(faceHeight).clip(shape)
+                .background(colors.surfaceContainerHighest.copy(alpha = if (LocalStyle.current == Appearance.Glass) .72f else 1f), shape)
+                .border(if (focused || isError) 1.dp else .5.dp, edge, shape)
+                .then(if (compactLabel.isNullOrBlank()) Modifier else Modifier.semantics { contentDescription = compactLabel })
+                .padding(horizontal = 6.dp, vertical = 3.dp),
+                enabled = enabled, readOnly = readOnly, singleLine = true,
+                textStyle = textStyle,
+                visualTransformation = visualTransformation, keyboardOptions = keyboardOptions, keyboardActions = keyboardActions,
+                interactionSource = source, cursorBrush = SolidColor(if (isError) colors.error else colors.primary),
+                decorationBox = { input ->
+                    CompositionLocalProvider(LocalContentColor provides ink,
+                        LocalTextStyle provides MaterialTheme.typography.bodyMedium.copy(fontSize = 12.sp, lineHeight = 16.sp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                            if (leadingIcon != null) Box(Modifier.size(14.dp), contentAlignment = Alignment.Center) { leadingIcon() }
+                            Box(Modifier.weight(1f).heightIn(min = lineHeight), contentAlignment = Alignment.CenterStart,
+                                propagateMinConstraints = true) {
+                                if (value.isEmpty()) Box(
+                                    if (compactLabel.isNullOrBlank()) Modifier else Modifier.semantics { hideFromAccessibility() },
+                                    propagateMinConstraints = true,
+                                ) {
+                                    if (placeholder != null) placeholder() else label?.invoke()
+                                }
+                                input()
+                            }
+                            if (trailingIcon != null) Box(Modifier.size(22.dp), contentAlignment = Alignment.Center) { trailingIcon() }
+                        }
+                    }
+                })
+            if (supportingText != null) ProvideTextStyle(MaterialTheme.typography.bodySmall.copy(fontSize = 10.sp, lineHeight = 12.sp)) { supportingText() }
+        }
+        return
+    }
     if (LocalStyle.current == Appearance.Material) {
         // Keep labels inside the filled field, with an indicator for focus and errors.
         TextField(
@@ -99,15 +154,14 @@ internal fun AppFilterChip(
     modifier: Modifier = Modifier,
     leadingIcon: (@Composable () -> Unit)? = null,
 ) {
-    val face = modifier.wrapContentHeight().heightIn(min = 34.dp)
+    val face = modifier.wrapContentHeight().heightIn(min = 24.dp)
     val colors = MaterialTheme.colorScheme
     val source = remember { MutableInteractionSource() }
     if (LocalStyle.current == Appearance.Material) {
         val tint by animateColorAsState(if (selected) colors.secondaryContainer else colors.surfaceContainerHighest,
             if (LocalMotionDisabled.current) snap() else spring(stiffness = 600f), label = "Material filter selection")
-        FilterChip(selected, onClick, label, face.monetPress(source), leadingIcon = leadingIcon, border = null,
-            shape = MaterialTheme.shapes.medium, interactionSource = source,
-            colors = FilterChipDefaults.filterChipColors(containerColor = tint, selectedContainerColor = tint))
+        CompactFilterFace(face.monetPress(source), selected, onClick, source, tint, null,
+            if (selected) colors.onSecondaryContainer else colors.onSurfaceVariant, label, leadingIcon)
         return
     }
     val tint by animateColorAsState(if (selected) colors.primaryContainer.copy(alpha = .79f)
@@ -115,13 +169,26 @@ internal fun AppFilterChip(
         label = "filter selection")
     val rim = if (selected) Brush.linearGradient(listOf(colors.primary.copy(alpha = .46f),
         colors.primary.copy(alpha = .20f))) else glassRim(colors.surface, colors.primary)
-    FilterChip(selected, onClick, label, face.glassPress(source, squeeze = true), leadingIcon = leadingIcon,
-        shape = CircleShape, border = BorderStroke(.75.dp, rim), interactionSource = source,
-        colors = FilterChipDefaults.filterChipColors(
-            containerColor = tint, labelColor = colors.onSurfaceVariant,
-            selectedContainerColor = tint,
-            selectedLabelColor = colors.onPrimaryContainer,
-        ))
+    CompactFilterFace(face.glassPress(source, squeeze = true), selected, onClick, source, tint, BorderStroke(.75.dp, rim),
+        if (selected) colors.onPrimaryContainer else colors.onSurfaceVariant, label, leadingIcon)
+}
+
+@Composable
+private fun CompactFilterFace(
+    modifier: Modifier, selected: Boolean, click: () -> Unit, source: MutableInteractionSource,
+    tint: Color, rim: BorderStroke?, ink: Color, label: @Composable () -> Unit, leading: (@Composable () -> Unit)?,
+) {
+    val edge = if (rim == null) Modifier else Modifier.border(rim, CircleShape)
+    Row(modifier.clip(CircleShape).background(tint, CircleShape).then(edge)
+        .selectable(selected, source, ripple(), role = Role.Checkbox, onClick = click)
+        .padding(horizontal = 6.dp, vertical = 3.dp), horizontalArrangement = Arrangement.spacedBy(3.dp),
+        verticalAlignment = Alignment.CenterVertically) {
+        CompositionLocalProvider(LocalContentColor provides ink,
+            LocalTextStyle provides MaterialTheme.typography.labelLarge.copy(fontSize = 12.sp, lineHeight = 14.sp)) {
+            if (leading != null) Box(Modifier.size(12.dp), contentAlignment = Alignment.Center) { leading() }
+            label()
+        }
+    }
 }
 
 @Composable

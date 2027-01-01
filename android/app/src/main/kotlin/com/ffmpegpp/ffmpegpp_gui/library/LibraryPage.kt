@@ -76,11 +76,11 @@ private fun PresetRow(
                 if (entry.editable) Icon(Icons.Outlined.Edit, app.t("编辑", "Edit"), Modifier.size(20.dp))
                 else Icon(Icons.Outlined.Visibility, preview, Modifier.size(20.dp))
             }
-            if (!entry.protectedGraph) TextButton(
+            if (!entry.protectedGraph) LiquidActionButton(
                 onClick = { open(if (entry.editable) LibraryAction.APPLY else LibraryAction.CONVERT) },
-                contentPadding = PaddingValues(horizontal = 4.dp), modifier = Modifier.widthIn(max = 116.dp).heightIn(min = 48.dp),
+                modifier = Modifier.widthIn(max = 80.dp),
             ) {
-                Text(if (entry.editable) app.t("应用", "Apply") else app.t("转换", "Convert"), style = MaterialTheme.typography.titleSmall)
+                Text(if (entry.editable) app.t("应用", "Apply") else app.t("转换", "Convert"), maxLines = 1, softWrap = false)
             }
             Box {
                 LiquidIconButton({ menu = true }) {

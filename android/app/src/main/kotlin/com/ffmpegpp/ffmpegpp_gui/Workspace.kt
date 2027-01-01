@@ -255,9 +255,9 @@ internal fun Workspace(app: MobileApp, hardwareAccelerated: Boolean = LocalView.
             val labels = !settings.optBoolean("mobileNavHideLabels")
             val density = LocalDensity.current
             val size = when {
-                !labels -> 72.dp
-                rail -> with(density) { (64.sp.toDp() + 24.dp).coerceIn(88.dp, 132.dp) }
-                else -> with(density) { 72.dp + 16.sp.toDp().coerceAtLeast(16.dp) }
+                !labels -> 36.dp
+                rail -> with(density) { (32.sp.toDp() + 12.dp).coerceIn(44.dp, 66.dp) }
+                else -> with(density) { 36.dp + 8.sp.toDp().coerceAtLeast(8.dp) }
             }
             // Only user drags affect the bottom dock. Programmatic scrolling does not hide navigation.
             val autoHide = main && !rail && settings.optBoolean("navAutoHide")
@@ -335,7 +335,7 @@ internal fun Workspace(app: MobileApp, hardwareAccelerated: Boolean = LocalView.
                 val bounds = when {
                     rail && style == Appearance.Glass -> Modifier.width(size).wrapContentHeight()
                     rail -> Modifier.width(size).fillMaxHeight()
-                    else -> Modifier.widthIn(max = (destinations.size * 74 + 40).dp).fillMaxWidth().height(size)
+                    else -> Modifier.widthIn(max = (destinations.size * 37 + 20).dp).fillMaxWidth().height(size)
                 }
                 Dock(app, destinations, dockSource, rail, labels, Modifier.align(align).then(modal).safeDrawingPadding().then(bounds)
                     .offset { IntOffset(0, if (rail) 0 else ((size + gestureArea) * (1f - dockVisible.value)).roundToPx()) })
@@ -399,7 +399,7 @@ internal fun Dock(app: MobileApp, tabs: List<MobileDestination>, source: GlassSo
         }
         return
     }
-    val shape = RoundedCornerShape(if (glass) 34.dp else 0.dp)
+    val shape = RoundedCornerShape(if (glass) 17.dp else 0.dp)
     val surface = if (source != null) {
         val effect = glassEffect(if (liquid) "liquidGlass" else "frosted", source.capabilities)
         val blur = settings.glassValue("glassBlur", 16f, 48f).dp
@@ -408,12 +408,12 @@ internal fun Dock(app: MobileApp, tabs: List<MobileDestination>, source: GlassSo
         Modifier.sampleGlass(source, effect, shape, colors.surface.copy(alpha = alpha), blur, 12.dp)
     } else if (glass) Modifier.glassFallback(colors, shape, liquid)
     else Modifier.background(colors.surfaceContainer, shape)
-    val shell = if (glass) Modifier.padding(8.dp).shadow(6.dp, shape, clip = false)
+    val shell = if (glass) Modifier.padding(4.dp).shadow(3.dp, shape, clip = false)
         .border(1.dp, glassRim(colors.surface, colors.primary), shape) else Modifier
-    val bar = modifier.then(shell).then(surface).clip(shape).selectableGroup().padding(4.dp)
+    val bar = modifier.then(shell).then(surface).clip(shape).selectableGroup().padding(2.dp)
     Column(bar.verticalScroll(rememberScrollState()), horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterVertically)) {
-        tabs.forEach { TabButton(app, it, labels, Modifier.fillMaxWidth().heightIn(min = 56.dp), route == it.route, onSelect) }
+        verticalArrangement = Arrangement.spacedBy(3.dp, Alignment.CenterVertically)) {
+        tabs.forEach { TabButton(app, it, labels, Modifier.fillMaxWidth().heightIn(min = 28.dp), route == it.route, onSelect) }
     }
 }
 
@@ -464,9 +464,9 @@ internal fun TabButton(app: MobileApp, tab: MobileDestination, labels: Boolean,
         else target.rowSelectable(active, role = Role.Tab, shape = CircleShape) { onSelect(tab.route) }
     Column(item
         .semantics(mergeDescendants = true) { contentDescription = name }
-        .padding(horizontal = 2.dp, vertical = 4.dp),
+        .padding(horizontal = 1.dp, vertical = 1.dp),
         horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
-        Box(Modifier.widthIn(max = 58.dp).fillMaxWidth().height(if (material) 32.dp else 28.dp)
+        Box(Modifier.widthIn(max = 29.dp).fillMaxWidth().height(16.dp)
             .then(iconSurface), contentAlignment = Alignment.Center) {
             val glyph = when (tab.route) {
                 "project" -> "movie"
@@ -475,7 +475,7 @@ internal fun TabButton(app: MobileApp, tab: MobileDestination, labels: Boolean,
                 "plugins" -> "layers-intersect"
                 else -> "settings"
             }
-            val icon = Modifier.size(if (busy) 17.dp else if (glass) 25.dp else 23.dp).graphicsLayer {
+            val icon = Modifier.size(if (busy) 10.dp else 14.dp).graphicsLayer {
                 val lift = motion?.lift(index) ?: 0f
                 scaleX = 1f + .17f * lift
                 scaleY = scaleX
@@ -489,16 +489,16 @@ internal fun TabButton(app: MobileApp, tab: MobileDestination, labels: Boolean,
             }
             if (busy) {
                 val progress = busyProgress
-                if (progress == null) CircularProgressIndicator(Modifier.size(28.dp), strokeWidth = 2.dp)
-                else CircularProgressIndicator(progress = { progress }, modifier = Modifier.size(28.dp), strokeWidth = 2.dp)
+                if (progress == null) CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 1.dp)
+                else CircularProgressIndicator(progress = { progress }, modifier = Modifier.size(16.dp), strokeWidth = 1.dp)
             }
         }
         if (labels) {
             // Keep the user's scale where it fits. On narrow five-tab docks even
             // 10sp at the largest scale would abbreviate every English label.
-            val minimum = with(LocalDensity.current) { 11.dp.toSp().value.coerceAtMost(10f).sp }
-            Text(tab.title, Modifier.clearAndSetSemantics {}, lineHeight = 16.sp,
-                autoSize = TextAutoSize.StepBased(minFontSize = minimum, maxFontSize = 12.sp, stepSize = .5.sp),
+            val minimum = with(LocalDensity.current) { 7.dp.toSp().value.coerceAtMost(7f).sp }
+            Text(tab.title, Modifier.clearAndSetSemantics {}, lineHeight = 11.sp,
+                autoSize = TextAutoSize.StepBased(minFontSize = minimum, maxFontSize = 9.sp, stepSize = .5.sp),
                 fontWeight = if (highlighted) FontWeight.SemiBold else if (glass) FontWeight.Medium else FontWeight.Normal,
                 maxLines = 1, overflow = TextOverflow.Ellipsis,
                 color = if (material && active && motion == null) colors.onSurface else ink)

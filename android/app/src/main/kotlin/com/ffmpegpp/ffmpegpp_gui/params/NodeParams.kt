@@ -215,11 +215,11 @@ private fun ParamForm.CustomFields() {
     Section("节点颜色", "Node color")
     val palette = listOf(null to t("默认", "Default"), 0xFFEF4444L to t("红", "Red"), 0xFF3B82F6L to t("蓝", "Blue"),
         0xFF10B981L to t("绿", "Green"), 0xFFF59E0BL to t("橙", "Orange"), 0xFF8B5CF6L to t("紫", "Purple"))
-    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
         palette.forEach { (argb, label) ->
             val selected = if (argb == null) p.isNull("node_color") else argb == p.optLong("node_color")
-            AppFilterChip(selected, { set("node_color", argb) }, { Text(label) }, modifier = Modifier.heightIn(min = 48.dp),
-                leadingIcon = if (argb != null) {{ Box(Modifier.size(16.dp).background(Color(argb), CircleShape)) }} else null)
+            AppFilterChip(selected, { set("node_color", argb) }, { Text(label) }, modifier = Modifier.heightIn(min = 24.dp),
+                leadingIcon = if (argb != null) {{ Box(Modifier.size(8.dp).background(Color(argb), CircleShape)) }} else null)
         }
     }
 }
