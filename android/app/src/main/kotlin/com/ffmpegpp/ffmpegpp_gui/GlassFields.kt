@@ -72,29 +72,29 @@ internal fun AppTextField(
         val focused by source.collectIsFocusedAsState()
         val ink = if (enabled) colors.onSurface else colors.onSurface.copy(alpha = .45f)
         val edge = if (isError) colors.error else if (focused) colors.primary else colors.outlineVariant
-        val textStyle = MaterialTheme.typography.bodyMedium.copy(fontSize = 12.sp, lineHeight = 16.sp, color = ink)
+        val textStyle = MaterialTheme.typography.bodyMedium.copy(fontSize = 14.sp, lineHeight = 20.sp, color = ink)
         val measurer = rememberTextMeasurer()
         val measuredLine = measurer.measure("Hg国" + compactLabel.orEmpty(), textStyle, maxLines = 1, softWrap = false)
         // CJK fallback metrics can extend a fractional pixel below the rounded text size.
         val linePixels = ceil(maxOf(measuredLine.multiParagraph.height, measuredLine.size.height.toFloat())).toInt()
         val lineHeight = with(LocalDensity.current) { linePixels.toDp() }
-        val faceHeight = maxOf(28.dp, lineHeight + 6.dp)
+        val faceHeight = maxOf(36.dp, lineHeight + 12.dp)
         Column(modifier) {
             // Constrain the field itself; its internal text minimum must not restore a tall search face.
             BasicTextField(value, onValueChange, Modifier.fillMaxWidth().height(faceHeight).clip(shape)
                 .background(colors.surfaceContainerHighest.copy(alpha = if (LocalStyle.current == Appearance.Glass) .72f else 1f), shape)
                 .border(if (focused || isError) 1.dp else .5.dp, edge, shape)
                 .then(if (compactLabel.isNullOrBlank()) Modifier else Modifier.semantics { contentDescription = compactLabel })
-                .padding(horizontal = 6.dp, vertical = 3.dp),
+                .padding(horizontal = 10.dp, vertical = 6.dp),
                 enabled = enabled, readOnly = readOnly, singleLine = true,
                 textStyle = textStyle,
                 visualTransformation = visualTransformation, keyboardOptions = keyboardOptions, keyboardActions = keyboardActions,
                 interactionSource = source, cursorBrush = SolidColor(if (isError) colors.error else colors.primary),
                 decorationBox = { input ->
                     CompositionLocalProvider(LocalContentColor provides ink,
-                        LocalTextStyle provides MaterialTheme.typography.bodyMedium.copy(fontSize = 12.sp, lineHeight = 16.sp)) {
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                            if (leadingIcon != null) Box(Modifier.size(14.dp), contentAlignment = Alignment.Center) { leadingIcon() }
+                        LocalTextStyle provides MaterialTheme.typography.bodyMedium.copy(fontSize = 14.sp, lineHeight = 20.sp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            if (leadingIcon != null) Box(Modifier.size(20.dp), contentAlignment = Alignment.Center) { leadingIcon() }
                             Box(Modifier.weight(1f).heightIn(min = lineHeight), contentAlignment = Alignment.CenterStart,
                                 propagateMinConstraints = true) {
                                 if (value.isEmpty()) Box(
@@ -105,11 +105,11 @@ internal fun AppTextField(
                                 }
                                 input()
                             }
-                            if (trailingIcon != null) Box(Modifier.size(22.dp), contentAlignment = Alignment.Center) { trailingIcon() }
+                            if (trailingIcon != null) Box(Modifier.size(24.dp), contentAlignment = Alignment.Center) { trailingIcon() }
                         }
                     }
                 })
-            if (supportingText != null) ProvideTextStyle(MaterialTheme.typography.bodySmall.copy(fontSize = 10.sp, lineHeight = 12.sp)) { supportingText() }
+            if (supportingText != null) ProvideTextStyle(MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp, lineHeight = 16.sp)) { supportingText() }
         }
         return
     }
@@ -154,7 +154,7 @@ internal fun AppFilterChip(
     modifier: Modifier = Modifier,
     leadingIcon: (@Composable () -> Unit)? = null,
 ) {
-    val face = modifier.wrapContentHeight().heightIn(min = 24.dp)
+    val face = modifier.wrapContentHeight().heightIn(min = 32.dp)
     val colors = MaterialTheme.colorScheme
     val source = remember { MutableInteractionSource() }
     if (LocalStyle.current == Appearance.Material) {
@@ -181,11 +181,11 @@ private fun CompactFilterFace(
     val edge = if (rim == null) Modifier else Modifier.border(rim, CircleShape)
     Row(modifier.clip(CircleShape).background(tint, CircleShape).then(edge)
         .selectable(selected, source, ripple(), role = Role.Checkbox, onClick = click)
-        .padding(horizontal = 6.dp, vertical = 3.dp), horizontalArrangement = Arrangement.spacedBy(3.dp),
+        .padding(horizontal = 10.dp, vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(6.dp),
         verticalAlignment = Alignment.CenterVertically) {
         CompositionLocalProvider(LocalContentColor provides ink,
-            LocalTextStyle provides MaterialTheme.typography.labelLarge.copy(fontSize = 12.sp, lineHeight = 14.sp)) {
-            if (leading != null) Box(Modifier.size(12.dp), contentAlignment = Alignment.Center) { leading() }
+            LocalTextStyle provides MaterialTheme.typography.labelLarge.copy(fontSize = 14.sp, lineHeight = 20.sp)) {
+            if (leading != null) Box(Modifier.size(18.dp), contentAlignment = Alignment.Center) { leading() }
             label()
         }
     }

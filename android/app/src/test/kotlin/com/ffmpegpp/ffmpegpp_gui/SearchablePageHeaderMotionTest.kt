@@ -71,10 +71,10 @@ class SearchablePageHeaderMotionTest {
                     Column {
                         for ((tag, direction) in listOf("ltr" to LayoutDirection.Ltr, "rtl" to LayoutDirection.Rtl)) {
                             CompositionLocalProvider(LocalLayoutDirection provides direction) {
-                                ExpandingSearch(Modifier.width(320.dp).height(28.dp).testTag("shell-$tag"),
+                                ExpandingSearch(Modifier.width(320.dp).height(40.dp).testTag("shell-$tag"),
                                     expansion, 240.dp, {}, "close-$tag") {
                                     SideEffect { compositions[tag] = compositions.getOrDefault(tag, 0) + 1 }
-                                    Box(Modifier.fillMaxWidth().height(28.dp).testTag("input-$tag"))
+                                    Box(Modifier.fillMaxWidth().height(40.dp).testTag("input-$tag"))
                                 }
                             }
                         }
@@ -107,7 +107,7 @@ class SearchablePageHeaderMotionTest {
         compose.runOnIdle { expansion.floatValue = 1f }
         compose.waitForIdle()
         compose.onNodeWithContentDescription("close-ltr").assertIsEnabled()
-        assertEquals(with(compose.density) { 259.dp.toPx() }, bounds("input-ltr").width, .5f)
+        assertEquals(with(compose.density) { 235.dp.toPx() }, bounds("input-ltr").width, .5f)
         compose.runOnIdle { expansion.floatValue = .9f }
         compose.waitForIdle()
         val gapBaseline = compositions.toMap()
@@ -133,7 +133,7 @@ class SearchablePageHeaderMotionTest {
                         searching = searching.value, open = { searching.value = true }, close = { searching.value = false },
                         focus = focus, autofocus = false, compactActions = true) { compact ->
                         if (compact) SideEffect { compactCompositions++ }
-                        Box(Modifier.size(28.dp).testTag(if (compact) "compact-action" else "full-action"))
+                        Box(Modifier.size(40.dp).testTag(if (compact) "compact-action" else "full-action"))
                     }
                 }
             }

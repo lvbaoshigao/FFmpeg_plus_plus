@@ -173,7 +173,7 @@ internal fun QueueDetails(app: MobileApp, task: QueueTask, back: () -> Unit, sta
                         Text(app.t("输入文件", "Input"), style = MaterialTheme.typography.titleMedium)
                         SelectionContainer { Text(task.item.path, style = MaterialTheme.typography.bodyMedium) }
                         if (task.item.path.isNotBlank()) LiquidActionButton(onClick = { app.open(File(task.item.path)) },
-                            modifier = Modifier.heightIn(min = 24.dp)) {
+                            modifier = Modifier.heightIn(min = 36.dp)) {
                             Text(app.t("打开原文件", "Open input"), maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
                         }
                     } }
@@ -197,15 +197,15 @@ private fun OutputPanel(
         Text(queueSize(output.bytes), style = MaterialTheme.typography.labelLarge)
         FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp),
             verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            LiquidActionButton(onClick = open, modifier = Modifier.heightIn(min = 24.dp)) {
+            LiquidActionButton(onClick = open, modifier = Modifier.heightIn(min = 36.dp)) {
                 Text(if (output.directory) app.t("浏览目录", "Browse folder") else app.t("打开", "Open"),
                     maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
             }
             if (folder != null) LiquidActionButton(onClick = { app.revealQueueOutput(output, folder) },
-                modifier = Modifier.heightIn(min = 24.dp)) {
+                modifier = Modifier.heightIn(min = 36.dp)) {
                 Text(app.t("打开所在位置", "Show in folder"), maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
             }
-            LiquidActionButton(onClick = export, enabled = allowExport, modifier = Modifier.heightIn(min = 24.dp)) {
+            LiquidActionButton(onClick = export, enabled = allowExport, modifier = Modifier.heightIn(min = 36.dp)) {
                 Text(app.t("另存为", "Save as"), maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
             }
             if (!output.directory) LiquidIconButton(onClick = { app.openQueueOutput(output, true) }) {

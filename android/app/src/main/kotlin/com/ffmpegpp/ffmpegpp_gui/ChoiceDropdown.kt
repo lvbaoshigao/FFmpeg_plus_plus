@@ -75,17 +75,17 @@ internal fun SelectionField(
     val highlight = open || focused
     val foreground = if (available) colors.onSurface else colors.onSurface.copy(alpha = .38f)
     ExposedDropdownMenuBox(open, { if (available) open = it }, modifier.fillMaxWidth()) {
-        Row(Modifier.fillMaxWidth().heightIn(min = 36.dp).semantics(mergeDescendants = true) {
+        Row(Modifier.fillMaxWidth().heightIn(min = 44.dp).semantics(mergeDescendants = true) {
             if (!available) disabled()
             else if (open) collapse { open = false; true }
             else expand { open = true; true }
         }.menuAnchor(ExposedDropdownMenuAnchorType.PrimaryNotEditable, enabled = available)
             .onFocusChanged { focused = it.isFocused }.focusable(available, interaction).padding(horizontal = 2.dp),
-            horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f).padding(vertical = 3.dp)) {
-                Text(title, style = MaterialTheme.typography.bodyLarge.copy(fontSize = 14.sp, lineHeight = 18.sp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f).padding(vertical = 4.dp)) {
+                Text(title, style = MaterialTheme.typography.bodyLarge.copy(fontSize = 15.sp, lineHeight = 20.sp),
                     color = foreground, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
-                if (!hint.isNullOrBlank()) Text(hint, style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.sp, lineHeight = 14.sp),
+                if (!hint.isNullOrBlank()) Text(hint, style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp, lineHeight = 16.sp),
                     color = colors.onSurfaceVariant)
             }
             val density = LocalDensity.current
@@ -95,17 +95,17 @@ internal fun SelectionField(
                 val cap = (constraints.maxWidth * fieldFraction).roundToInt().coerceAtLeast(constraints.minWidth)
                 val field = measurable.measure(constraints.copy(maxWidth = cap))
                 layout(field.width, field.height) { field.placeRelative(0, 0) }
-            }.widthIn(min = 68.dp, max = 160.dp).width(IntrinsicSize.Max).onSizeChanged { width = it.width }) {
+            }.widthIn(min = 80.dp, max = 180.dp).width(IntrinsicSize.Max).onSizeChanged { width = it.width }) {
                 val panel = if (glass) MaterialTheme.shapes.medium else RoundedCornerShape(16.dp)
                 val field = MaterialTheme.shapes.medium
                 val surface = if (glass) Modifier.glassChoiceFace(field, highlight, available) else Modifier
                     .background(if (available) colors.surfaceContainerHighest else colors.onSurface.copy(alpha = .06f), field)
                     .border(if (highlight) 2.dp else 1.dp,
                         if (highlight) colors.primary else colors.outlineVariant.copy(alpha = .60f), field)
-                Row(Modifier.fillMaxWidth().heightIn(min = 28.dp).testTag("selection-field-value").then(surface)
-                    .padding(start = 8.dp, end = 6.dp, top = 3.dp, bottom = 3.dp),
+                Row(Modifier.fillMaxWidth().heightIn(min = 36.dp).testTag("selection-field-value").then(surface)
+                    .padding(horizontal = 10.dp, vertical = 6.dp),
                     verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text(display, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge.copy(fontSize = 12.sp, lineHeight = 16.sp),
+                    Text(display, Modifier.weight(1f).testTag("selection-field-text"), style = MaterialTheme.typography.bodyLarge.copy(fontSize = 14.sp, lineHeight = 20.sp),
                         color = foreground, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
                     CompositionLocalProvider(LocalContentColor provides when {
                         !available -> foreground

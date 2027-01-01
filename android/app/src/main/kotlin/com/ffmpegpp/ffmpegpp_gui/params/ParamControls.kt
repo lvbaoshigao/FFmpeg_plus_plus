@@ -191,8 +191,8 @@ internal fun ParamForm.NumberField(
                 val n = choice.toDouble()
                 AppFilterChip(value == n, { entry = format(n); send(n) }, {
                     Text(format(n), maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis,
-                        style = MaterialTheme.typography.labelLarge.copy(fontSize = 12.sp, lineHeight = 14.sp))
-                }, Modifier.heightIn(min = 24.dp))
+                        style = MaterialTheme.typography.labelLarge.copy(fontSize = 14.sp, lineHeight = 20.sp))
+                }, Modifier.heightIn(min = 32.dp))
             }
         }
     }

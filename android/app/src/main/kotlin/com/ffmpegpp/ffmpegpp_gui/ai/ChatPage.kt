@@ -265,7 +265,7 @@ private fun Composer(c: AiConversation, configured: Boolean) {
     val left = c.app.settings.optString("mobileBottomActionSide", "right") == "left"
     val canSend = !c.picking && (c.input.isNotBlank() || c.files.isNotEmpty())
     @Composable fun Submit() {
-        LiquidIconButton({ if (c.busy) c.stop() else c.send() }, modifier = Modifier.size(28.dp), enabled = c.busy || canSend, filled = true) {
+        LiquidIconButton({ if (c.busy) c.stop() else c.send() }, modifier = Modifier.size(40.dp), enabled = c.busy || canSend, filled = true) {
             Icon(if (c.busy) Icons.Rounded.Stop else Icons.AutoMirrored.Rounded.Send,
                 if (c.busy) c.t("停止生成", "Stop") else c.t("发送", "Send"))
         }

@@ -44,9 +44,9 @@ private fun MarketTextButton(
     content: @Composable RowScope.() -> Unit,
 ) {
     CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides Dp.Unspecified) {
-        TextButton(onClick, modifier.defaultMinSize(minWidth = 24.dp, minHeight = 24.dp), enabled,
-            contentPadding = PaddingValues(horizontal = 6.dp, vertical = 3.dp)) {
-            ProvideTextStyle(MaterialTheme.typography.labelLarge.copy(fontSize = 12.sp, lineHeight = 14.sp)) { content() }
+        TextButton(onClick, modifier.defaultMinSize(minWidth = 36.dp, minHeight = 36.dp), enabled,
+            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)) {
+            ProvideTextStyle(MaterialTheme.typography.labelLarge.copy(fontSize = 14.sp, lineHeight = 20.sp)) { content() }
         }
     }
 }
@@ -100,13 +100,13 @@ private fun SourceManager(app: MobileApp, sources: List<PluginSource>, close: ()
             searching = searching, open = { searching = true }, close = ::closeSearch, focus = searchFocus,
         ) {}
         Box(Modifier.fillMaxWidth().weight(1f)) {
-            LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(start = 8.dp, top = 4.dp, end = 8.dp, bottom = 48.dp),
+            LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(start = 8.dp, top = 4.dp, end = 8.dp, bottom = 64.dp),
                 verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 if (filtered.isEmpty()) item {
                     Panel { Text(app.t("没有匹配的插件源", "No matching sources")) }
                 }
                 items(filtered, key = { it.key }) { source ->
-                    Panel(contentPadding = PaddingValues(horizontal = 6.dp, vertical = 5.dp)) {
+                    Panel(contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp)) {
                         val hasToken by produceState(false, source, action) {
                             value = withContext(Dispatchers.IO) { store.vault.exists(source) }
                         }
@@ -135,9 +135,9 @@ private fun SourceManager(app: MobileApp, sources: List<PluginSource>, close: ()
                 }
             }
             LiquidIconButton({ focus.clearFocus(); action = "add" },
-                Modifier.align(Alignment.BottomEnd).padding(10.dp).size(28.dp),
+                Modifier.align(Alignment.BottomEnd).padding(10.dp).size(44.dp),
                 enabled = !busy && sources.size < 32) {
-                Icon(Icons.Rounded.Add, app.t("新增软件源", "Add source"), Modifier.size(14.dp))
+                Icon(Icons.Rounded.Add, app.t("新增软件源", "Add source"), Modifier.size(18.dp))
             }
         }
     }
@@ -245,7 +245,7 @@ private fun MarketEntry(app: MobileApp, catalog: PluginCatalog, module: MarketMo
                 // Keep one content row so the glass button's own spacing does
                 // not add a second gap around the download icon.
                 Row(horizontalArrangement = Arrangement.spacedBy(3.dp), verticalAlignment = Alignment.CenterVertically) {
-                    if (compatible && newer && !downloading) Icon(Icons.Rounded.Download, null, Modifier.size(14.dp))
+                    if (compatible && newer && !downloading) Icon(Icons.Rounded.Download, null, Modifier.size(18.dp))
                     Text(when {
                         downloading -> app.t("下载中", "Downloading")
                         !compatible -> app.t("不兼容", "Incompatible")
@@ -344,8 +344,8 @@ internal fun MarketPage(app: MobileApp, loadCatalog: suspend (PluginSource) -> P
             searching = searching, open = { searching = true }, close = ::closeSearch, focus = searchFocus,
             searchAction = app.t("搜索插件", "Search plugins"),
         ) { _ ->
-            LiquidIconButton({ manage = true }, Modifier.size(24.dp), enabled = !blocked) {
-                Icon(Icons.Rounded.Tune, app.t("管理插件源", "Manage sources"), Modifier.size(14.dp))
+            LiquidIconButton({ manage = true }, Modifier.size(40.dp), enabled = !blocked) {
+                Icon(Icons.Rounded.Tune, app.t("管理插件源", "Manage sources"), Modifier.size(18.dp))
             }
         }
         if (loading || installing) AppLinearProgressIndicator(Modifier.fillMaxWidth())
@@ -367,7 +367,7 @@ internal fun MarketPage(app: MobileApp, loadCatalog: suspend (PluginSource) -> P
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically) {
                     BoxWithConstraints(Modifier.weight(1f)) {
-                        val maxPillWidth = minOf(144.dp, maxWidth)
+                        val maxPillWidth = minOf(180.dp, maxWidth)
                         Box {
                             LiquidOutlinedButton({ sourceMenu = true }, Modifier.widthIn(max = maxPillWidth)
                                 .testTag("market-source-filter").semantics {
@@ -375,10 +375,10 @@ internal fun MarketPage(app: MobileApp, loadCatalog: suspend (PluginSource) -> P
                                     stateDescription = display
                                 }) {
                                 Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
-                                    Icon(Icons.Rounded.FilterList, null, Modifier.size(14.dp))
-                                    Text(display, Modifier.widthIn(max = (maxPillWidth - 52.dp).coerceAtLeast(0.dp))
+                                    Icon(Icons.Rounded.FilterList, null, Modifier.size(18.dp))
+                                    Text(display, Modifier.widthIn(max = (maxPillWidth - 76.dp).coerceAtLeast(0.dp))
                                         .testTag("market-source-label"),
-                                        style = MaterialTheme.typography.labelLarge.copy(fontSize = 12.sp, lineHeight = 14.sp),
+                                        style = MaterialTheme.typography.labelLarge.copy(fontSize = 14.sp, lineHeight = 20.sp),
                                         maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
                                     MenuArrow(sourceMenu)
                                 }
@@ -391,8 +391,8 @@ internal fun MarketPage(app: MobileApp, loadCatalog: suspend (PluginSource) -> P
                             }
                         }
                     }
-                    LiquidIconButton({ refresh++ }, Modifier.size(24.dp), enabled = !loading && !blocked) {
-                        Icon(Icons.Rounded.Refresh, app.t("刷新", "Refresh"), Modifier.size(14.dp))
+                    LiquidIconButton({ refresh++ }, Modifier.size(40.dp), enabled = !loading && !blocked) {
+                        Icon(Icons.Rounded.Refresh, app.t("刷新", "Refresh"), Modifier.size(18.dp))
                     }
                 }
             }

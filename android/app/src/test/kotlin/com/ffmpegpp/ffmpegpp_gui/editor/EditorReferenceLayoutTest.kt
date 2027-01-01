@@ -74,6 +74,8 @@ class EditorReferenceLayoutTest {
         node.performSemanticsAction(SemanticsActions.GetTextLayoutResult) { assertTrue(it(layouts)) }
         val layout = layouts.single()
         val bounds = node.fetchSemanticsNode().boundsInRoot
+        if (tag == "editor-document-title")
+            assertTrue("Document title must retain a readable base font", layout.layoutInput.style.fontSize.value >= 14f)
         assertEquals("$tag must remain on one line", 1, layout.lineCount)
         // A long single-line title may exceed maxLines before horizontal ellipsis is applied.
         assertTrue("$tag has clipped text height", layout.multiParagraph.height <= layout.size.height + .5f)
@@ -86,7 +88,7 @@ class EditorReferenceLayoutTest {
 
     private fun assertHeader() {
         val pill = compose.onNodeWithTag("editor-document-pill").fetchSemanticsNode().boundsInRoot
-        assertTrue("Document information must keep the reduced width limit",
+        assertTrue("Document information must leave space for surrounding actions",
             pill.width <= with(compose.density) { EditorHeaderMaxWidth.toPx() } + .5f)
         val actionGap = with(compose.density) { 3.dp.toPx() }
         val screenInset = with(compose.density) { 4.dp.toPx() }
@@ -96,8 +98,8 @@ class EditorReferenceLayoutTest {
             // are clipped inside the circular Surface rim by a raster pixel.
             val action = compose.onNodeWithTag("editor-header-action-$label").fetchSemanticsNode().boundsInRoot
             assertEquals("$label must remain circular", action.width, action.height, 1f)
-            assertEquals(action.top, pill.top, 1f)
-            assertEquals(action.bottom, pill.bottom, 1f)
+            assertEquals("Header actions must share the document's vertical centre", action.center.y, pill.center.y, 1f)
+            assertTrue("Header actions must remain readable", action.height >= with(compose.density) { 40.dp.toPx() } - 1f)
             if (label == "返回") {
                 assertEquals("Back must stay at the upper-left inset", screenInset, action.left, .5f)
                 assertEquals("The document pill must follow Back", actionGap, pill.left - action.right, .5f)
@@ -120,7 +122,7 @@ class EditorReferenceLayoutTest {
             EditorHeaderMinHeight.toPx()
         },
             title.height + details.height + verticalInset * 2)
-        assertEquals("Reduced header height must retain both complete text lines and scaled insets",
+        assertEquals("Header height must retain both complete text lines and scaled insets",
             expectedHeight, pill.height, 1f)
     }
 
@@ -131,8 +133,8 @@ class EditorReferenceLayoutTest {
         assertEquals("Node search must use 80% of its original available area", area.width * .8f, field.width, 1f)
         assertEquals("The shorter search field must remain start aligned", area.left, field.left, 1f)
         if (app.settings.optInt("fontSize") == 17) {
-            assertTrue("The compact search must be half the former 56dp field height",
-                field.height <= with(compose.density) { 28.dp.toPx() } + 1f)
+            assertTrue("Node search must remain readable without wasting vertical room",
+                field.height in with(compose.density) { 36.dp.toPx() - 1f..44.dp.toPx() + 1f })
         }
     }
 
@@ -261,6 +263,10 @@ class EditorReferenceLayoutTest {
         val panel = compose.onNodeWithTag("editor-panel").fetchSemanticsNode().boundsInRoot
         val card = compose.onNodeWithTag("editor-library-card").fetchSemanticsNode().boundsInRoot
         assertTrue("Large text must fall back to one readable column", card.width >= panel.width * .8f)
+        val textInset = with(compose.density) { 6.dp.toPx() }
+        assertTrue("Node text must not touch the top card edge", bounds.top - card.top >= textInset - 1f)
+        assertTrue("Node text must not touch the bottom card edge", card.bottom - bounds.bottom >= textInset - 1f)
+        assertTrue("Node text must retain horizontal breathing room", bounds.left - card.left >= textInset - 1f)
     }
 
     @Test fun increasedFontKeepsLibraryLabelsOnOneLine() {

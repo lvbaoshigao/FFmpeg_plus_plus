@@ -19,7 +19,6 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.selection.selectableGroup
-import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
@@ -28,6 +27,7 @@ import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.hideFromAccessibility
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.testTag
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
@@ -255,9 +255,10 @@ internal fun Workspace(app: MobileApp, hardwareAccelerated: Boolean = LocalView.
             val labels = !settings.optBoolean("mobileNavHideLabels")
             val density = LocalDensity.current
             val size = when {
-                !labels -> 36.dp
-                rail -> with(density) { (32.sp.toDp() + 12.dp).coerceIn(44.dp, 66.dp) }
-                else -> with(density) { 36.dp + 8.sp.toDp().coerceAtLeast(8.dp) }
+                !labels -> 56.dp
+                rail -> with(density) { (36.sp.toDp() + 28.dp).coerceIn(64.dp, 88.dp) }
+                // Keep readable labels and real padding instead of halving glyphs.
+                else -> with(density) { 48.dp + 16.sp.toDp().coerceAtLeast(16.dp) }
             }
             // Only user drags affect the bottom dock. Programmatic scrolling does not hide navigation.
             val autoHide = main && !rail && settings.optBoolean("navAutoHide")
@@ -335,7 +336,7 @@ internal fun Workspace(app: MobileApp, hardwareAccelerated: Boolean = LocalView.
                 val bounds = when {
                     rail && style == Appearance.Glass -> Modifier.width(size).wrapContentHeight()
                     rail -> Modifier.width(size).fillMaxHeight()
-                    else -> Modifier.widthIn(max = (destinations.size * 37 + 20).dp).fillMaxWidth().height(size)
+                    else -> Modifier.widthIn(max = (destinations.size * 64 + 20).dp).fillMaxWidth().height(size)
                 }
                 Dock(app, destinations, dockSource, rail, labels, Modifier.align(align).then(modal).safeDrawingPadding().then(bounds)
                     .offset { IntOffset(0, if (rail) 0 else ((size + gestureArea) * (1f - dockVisible.value)).roundToPx()) })
@@ -413,7 +414,7 @@ internal fun Dock(app: MobileApp, tabs: List<MobileDestination>, source: GlassSo
     val bar = modifier.then(shell).then(surface).clip(shape).selectableGroup().padding(2.dp)
     Column(bar.verticalScroll(rememberScrollState()), horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(3.dp, Alignment.CenterVertically)) {
-        tabs.forEach { TabButton(app, it, labels, Modifier.fillMaxWidth().heightIn(min = 28.dp), route == it.route, onSelect) }
+        tabs.forEach { TabButton(app, it, labels, Modifier.fillMaxWidth().heightIn(min = if (labels) 56.dp else 48.dp), route == it.route, onSelect) }
     }
 }
 
@@ -464,9 +465,9 @@ internal fun TabButton(app: MobileApp, tab: MobileDestination, labels: Boolean,
         else target.rowSelectable(active, role = Role.Tab, shape = CircleShape) { onSelect(tab.route) }
     Column(item
         .semantics(mergeDescendants = true) { contentDescription = name }
-        .padding(horizontal = 1.dp, vertical = 1.dp),
+        .padding(horizontal = 4.dp, vertical = 4.dp),
         horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
-        Box(Modifier.widthIn(max = 29.dp).fillMaxWidth().height(16.dp)
+        Box(Modifier.widthIn(max = 40.dp).fillMaxWidth().height(24.dp)
             .then(iconSurface), contentAlignment = Alignment.Center) {
             val glyph = when (tab.route) {
                 "project" -> "movie"
@@ -475,7 +476,7 @@ internal fun TabButton(app: MobileApp, tab: MobileDestination, labels: Boolean,
                 "plugins" -> "layers-intersect"
                 else -> "settings"
             }
-            val icon = Modifier.size(if (busy) 10.dp else 14.dp).graphicsLayer {
+            val icon = Modifier.size(if (busy) 16.dp else 22.dp).graphicsLayer {
                 val lift = motion?.lift(index) ?: 0f
                 scaleX = 1f + .17f * lift
                 scaleY = scaleX
@@ -489,16 +490,16 @@ internal fun TabButton(app: MobileApp, tab: MobileDestination, labels: Boolean,
             }
             if (busy) {
                 val progress = busyProgress
-                if (progress == null) CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 1.dp)
-                else CircularProgressIndicator(progress = { progress }, modifier = Modifier.size(16.dp), strokeWidth = 1.dp)
+                if (progress == null) CircularProgressIndicator(Modifier.size(24.dp), strokeWidth = 1.5.dp)
+                else CircularProgressIndicator(progress = { progress }, modifier = Modifier.size(24.dp), strokeWidth = 1.5.dp)
             }
         }
         if (labels) {
-            // Keep the user's scale where it fits. On narrow five-tab docks even
-            // 10sp at the largest scale would abbreviate every English label.
-            val minimum = with(LocalDensity.current) { 7.dp.toSp().value.coerceAtMost(7f).sp }
-            Text(tab.title, Modifier.clearAndSetSemantics {}, lineHeight = 11.sp,
-                autoSize = TextAutoSize.StepBased(minFontSize = minimum, maxFontSize = 9.sp, stepSize = .5.sp),
+            Spacer(Modifier.height(2.dp))
+            // Respect text scaling. Long labels ellipsize inside their own cell;
+            // shrinking the entire word to tiny glyphs makes navigation unreadable.
+            Text(tab.title, Modifier.fillMaxWidth().clearAndSetSemantics { testTag = "dock-label-${tab.route}" },
+                fontSize = 12.sp, lineHeight = 16.sp, textAlign = androidx.compose.ui.text.style.TextAlign.Center,
                 fontWeight = if (highlighted) FontWeight.SemiBold else if (glass) FontWeight.Medium else FontWeight.Normal,
                 maxLines = 1, overflow = TextOverflow.Ellipsis,
                 color = if (material && active && motion == null) colors.onSurface else ink)

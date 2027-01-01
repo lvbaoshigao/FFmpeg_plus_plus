@@ -105,7 +105,7 @@ fun SettingsPage(app: MobileApp) {
             }
         } else {
             val colors = MaterialTheme.colorScheme
-            val groupPadding = PaddingValues(horizontal = 7.dp, vertical = 2.dp)
+            val groupPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
             LazyColumn(Modifier.widthIn(max = 760.dp).fillMaxSize().testTag("settings-list"),
                 state = if (query.empty) list else results,
                 contentPadding = workspaceListPadding(horizontal = margin, top = headerInset + 3.dp, bottom = margin),
@@ -115,12 +115,12 @@ fun SettingsPage(app: MobileApp) {
                         Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                             Text(app.t(group.zh, group.en), Modifier.padding(horizontal = 4.dp).semantics { heading() },
                                 color = MaterialTheme.colorScheme.primary,
-                                style = MaterialTheme.typography.titleSmall.copy(fontSize = 11.sp, lineHeight = 14.sp))
+                                style = MaterialTheme.typography.titleSmall.copy(fontSize = 12.sp, lineHeight = 16.sp))
                             Panel(contentPadding = groupPadding) {
                                 Column {
                                     settingDestinations.filter { it.group == group }.forEachIndexed { index, entry ->
                                         if (index != 0) HorizontalDivider(
-                                            modifier = Modifier.padding(start = 26.dp),
+                                            modifier = Modifier.padding(start = 30.dp),
                                             color = colors.outlineVariant.copy(alpha = if (glass) .65f else .48f),
                                         )
                                         DestinationRow(app, entry, query, null) { open(entry.id) }
@@ -163,7 +163,7 @@ private fun SettingsViewport(
         return
     }
     val density = LocalDensity.current
-    var headerHeight by remember { mutableStateOf(28.dp) }
+    var headerHeight by remember { mutableStateOf(48.dp) }
     val wallpaper = currentGlassSource()
     // Cards continue to sample wallpaper. Only this toolbar samples the composed
     // scrolling content, and its own lens is outside the recorded content layer.
@@ -254,16 +254,16 @@ private fun DestinationRow(app: MobileApp, entry: SettingDestination, query: Set
         if (match != null) for (range in query.highlights(text)) addStyle(mark, range.first, range.last + 1)
     }
     val glass = LocalStyle.current == Appearance.Glass
-    val titleStyle = MaterialTheme.typography.bodyLarge.copy(fontSize = 14.sp, lineHeight = 18.sp)
-    val summaryStyle = MaterialTheme.typography.bodySmall.copy(fontSize = 11.sp, lineHeight = 14.sp)
-    Row(Modifier.fillMaxWidth().heightIn(min = 36.dp).settingAction(open).padding(vertical = 2.dp),
+    val titleStyle = MaterialTheme.typography.bodyLarge.copy(fontSize = 15.sp, lineHeight = 20.sp)
+    val summaryStyle = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp, lineHeight = 16.sp)
+    Row(Modifier.fillMaxWidth().heightIn(min = 44.dp).settingAction(open).padding(vertical = 4.dp),
         horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
         if (glass) {
-            Box(Modifier.size(20.dp).background(colors.primary.copy(alpha = .10f), MaterialTheme.shapes.small),
+            Box(Modifier.size(24.dp).background(colors.primary.copy(alpha = .10f), MaterialTheme.shapes.small),
                 contentAlignment = Alignment.Center) {
-                Icon(icon, null, Modifier.size(14.dp), tint = colors.primary)
+                Icon(icon, null, Modifier.size(18.dp), tint = colors.primary)
             }
-        } else Icon(icon, null, Modifier.size(14.dp), tint = colors.primary)
+        } else Icon(icon, null, Modifier.size(18.dp), tint = colors.primary)
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
             if (match != null) Text(highlight(app.t(entry.group.zh, entry.group.en)),
                 style = summaryStyle, color = colors.primary,
@@ -288,7 +288,7 @@ private fun DestinationRow(app: MobileApp, entry: SettingDestination, query: Set
                     style = summaryStyle, maxLines = 2, overflow = TextOverflow.Ellipsis)
             }
         }
-        Icon(Icons.Rounded.ChevronRight, null, Modifier.size(14.dp), tint = colors.onSurfaceVariant)
+        Icon(Icons.Rounded.ChevronRight, null, Modifier.size(18.dp), tint = colors.onSurfaceVariant)
     }
 }
 

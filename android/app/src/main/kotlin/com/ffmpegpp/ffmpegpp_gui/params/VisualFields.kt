@@ -199,8 +199,8 @@ private fun ParamForm.VideoFilters() {
             val checked = id in selected
             AppFilterChip(checked, { set("presets", JSONArray(if (checked) selected - id else selected + id)) },
                 { Text(label, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis,
-                    style = MaterialTheme.typography.labelLarge.copy(fontSize = 12.sp, lineHeight = 14.sp)) },
-                Modifier.heightIn(min = 24.dp))
+                    style = MaterialTheme.typography.labelLarge.copy(fontSize = 14.sp, lineHeight = 20.sp)) },
+                Modifier.heightIn(min = 32.dp))
         }
     }
     if (selected.isEmpty()) Note("未选择滤镜，画面保持不变。", "No filters selected. The frame will be unchanged.")

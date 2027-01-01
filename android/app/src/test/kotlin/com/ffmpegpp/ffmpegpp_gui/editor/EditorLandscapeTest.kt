@@ -170,7 +170,7 @@ class EditorLandscapeTest {
         assertZoomAtLeftCenter()
         val initial = compose.runOnIdle { activity.requestedOrientation }
         button("横屏编辑").performClick()
-        button("跟随系统方向").assertWidthIsEqualTo(24.dp)
+        button("跟随系统方向").assertWidthIsEqualTo(36.dp)
         compose.runOnIdle { assertEquals(ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE, activity.requestedOrientation) }
         val full = canvas()
         capture("glass")

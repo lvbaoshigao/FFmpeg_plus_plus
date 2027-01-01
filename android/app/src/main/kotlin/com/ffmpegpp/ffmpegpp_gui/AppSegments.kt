@@ -34,7 +34,7 @@ internal fun AppSegments(labels: List<String>, selectedIndex: Int, onSelect: (In
         if (LocalMotionDisabled.current) snap() else spring(dampingRatio = .78f, stiffness = 510f),
         label = "segment selection")
     // Measure the small face directly; selection movement never changes its layout.
-    Box(Modifier.width(IntrinsicSize.Min).selectableGroup()) {
+    Box(Modifier.width(IntrinsicSize.Max).selectableGroup()) {
         val track = Modifier.matchParentSize().padding(vertical = 2.dp)
         Box(if (glass) track.glassButtonFace(colors.surfaceVariant.copy(alpha = .42f), enabled = true)
             else track.background(colors.surfaceVariant, CircleShape)) {
@@ -45,13 +45,13 @@ internal fun AppSegments(labels: List<String>, selectedIndex: Int, onSelect: (In
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             labels.forEachIndexed { index, label ->
                 val selected = selectedIndex == index
-                Box(Modifier.weight(1f).heightIn(min = 24.dp)
+                Box(Modifier.weight(1f).heightIn(min = 32.dp)
                     .rowSelectable(selected, Role.Tab, CircleShape) { onSelect(index) }
-                    .padding(horizontal = 6.dp, vertical = 3.dp), contentAlignment = Alignment.Center) {
+                    .padding(horizontal = 10.dp, vertical = 6.dp), contentAlignment = Alignment.Center) {
                     Text(label, textAlign = TextAlign.Center,
                         color = if (selected) colors.primary else colors.onSurfaceVariant,
                         maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis,
-                        style = MaterialTheme.typography.labelLarge.copy(fontSize = 12.sp, lineHeight = 14.sp))
+                        style = MaterialTheme.typography.labelLarge.copy(fontSize = 14.sp, lineHeight = 20.sp))
                 }
             }
         }

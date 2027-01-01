@@ -20,7 +20,7 @@ internal fun FavoriteStar(
     Icon(
         painter = painterResource(if (selected) R.drawable.ic_favorite_star_filled else R.drawable.ic_favorite_star_outline),
         contentDescription = contentDescription,
-        modifier = modifier.size(12.dp),
+        modifier = modifier.size(18.dp),
         tint = tint,
     )
 }

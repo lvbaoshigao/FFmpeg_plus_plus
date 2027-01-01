@@ -10,7 +10,6 @@ import androidx.compose.ui.window.DialogProperties
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Pause
@@ -20,13 +19,12 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.unit.TextUnit
+import androidx.compose.ui.text.style.TextOverflow
 
 // Enqueueing is deliberately separate from starting work. Keep the action in the menu,
 // away from the read-only progress summary, when the queue shortcut is hidden.
@@ -71,12 +69,11 @@ internal fun ProjectQueueProgress(app: MobileApp) {
     val label = app.t("任务进度", "Task progress")
     val description = progress.percent?.let { "$status · $it%" } ?: status
     val colors = MaterialTheme.colorScheme
-    val minimumLabel = with(LocalDensity.current) { 5.dp.toSp().value.coerceAtMost(5f).sp }
     // The header measures actions first. Reserve room for its title even with a back button.
     BoxWithConstraints {
         val compact = maxWidth < 190.dp
         val wide = maxWidth >= 320.dp
-        Box(Modifier.widthIn(min = 24.dp, max = if (wide) 78.dp else 45.dp).heightIn(min = 24.dp)
+        Box(Modifier.widthIn(min = 40.dp, max = if (wide) 100.dp else 64.dp).heightIn(min = 40.dp)
             .rowAction(onClick = { open = true }, shape = CircleShape)
             .clearAndSetSemantics { contentDescription = label; stateDescription = description },
             contentAlignment = Alignment.Center) {
@@ -84,10 +81,10 @@ internal fun ProjectQueueProgress(app: MobileApp) {
             // ring and its label belong inside the shared control.
             val pill = if (LocalHeaderAction.current) Modifier else Modifier.background(colors.primaryContainer, CircleShape)
                     .border(.5.dp, colors.primary.copy(alpha = .42f), CircleShape)
-            Row(pill.heightIn(min = 24.dp)
-                .padding(horizontal = if (compact) 4.dp else 6.dp, vertical = 3.dp),
-                horizontalArrangement = Arrangement.spacedBy(3.dp), verticalAlignment = Alignment.CenterVertically) {
-                val icon = Modifier.size(12.dp)
+            Row(pill.heightIn(min = 36.dp)
+                .padding(horizontal = 8.dp, vertical = 6.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                val icon = Modifier.size(18.dp)
                 when {
                     progress.status == QueueStatus.PAUSED -> Icon(Icons.Outlined.Pause, null, icon, tint = colors.onPrimaryContainer)
                     progress.percent != null -> CircularProgressIndicator(progress = { progress.percent / 100f },
@@ -98,9 +95,8 @@ internal fun ProjectQueueProgress(app: MobileApp) {
                 }
                 if (!compact) Text(if (wide) description else progress.percent?.let { "$it%" } ?: status,
                     color = colors.onPrimaryContainer,
-                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp, lineHeight = TextUnit.Unspecified),
-                    maxLines = 1, softWrap = false,
-                    autoSize = TextAutoSize.StepBased(minFontSize = minimumLabel, maxFontSize = 10.sp, stepSize = .5.sp))
+                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 12.sp, lineHeight = 16.sp),
+                    maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
             }
         }
     }

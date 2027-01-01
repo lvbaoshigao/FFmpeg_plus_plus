@@ -122,6 +122,10 @@ class PluginCardsTest {
         assertTrue("The source pill must leave space beside it on a phone", filter.width < view.width * .66f)
         val label = textLayout(compose.onNodeWithTag("market-source-label", useUnmergedTree = true))
         assertEquals("The source label remains on one line", 1, label.lineCount)
+        val sourceLabel = compose.onNodeWithTag("market-source-label", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+        val verticalInset = with(compose.density) { 4.dp.toPx() }
+        assertTrue("The source label keeps clear space above and below the border",
+            sourceLabel.top - filter.top >= verticalInset - 1f && filter.bottom - sourceLabel.bottom >= verticalInset - 1f)
         val install = compose.onNodeWithTag("market-install-demo.audio").fetchSemanticsNode().boundsInRoot
         val details = compose.onNodeWithTag("market-details-demo.audio").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
         assertEquals("Details and download actions must share a vertical center", install.center.y, details.center.y, 1f)
@@ -154,7 +158,7 @@ class PluginCardsTest {
         compose.onNodeWithText("响度标准化").assertIsDisplayed()
         compose.onNodeWithContentDescription("关闭搜索").performClick()
         compose.onNodeWithContentDescription("管理插件源").performClick()
-        compose.onNodeWithText("管理令牌").assertHeightIsEqualTo(24.dp)
+        compose.onNodeWithText("管理令牌").assertHeightIsEqualTo(36.dp)
         val sources = compose.onNodeWithContentDescription("新增软件源").assertIsDisplayed().fetchSemanticsNode()
         capture("sources", (sources.root as ViewRootForTest).view)
     }

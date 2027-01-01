@@ -56,8 +56,8 @@ internal fun ParamForm.SubtitleFields() {
     FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
         fonts.forEach { label -> AppFilterChip(font == label, { set("font_name", label) }, {
             Text(label, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis,
-                style = MaterialTheme.typography.labelLarge.copy(fontSize = 12.sp, lineHeight = 14.sp))
-        }, Modifier.heightIn(min = 24.dp)) }
+                style = MaterialTheme.typography.labelLarge.copy(fontSize = 14.sp, lineHeight = 20.sp))
+        }, Modifier.heightIn(min = 32.dp)) }
     }
     NumberField("font_size", "字号", "Font size", 12, 72, integer = true, step = 1.0)
     NumberField("outline_width", "描边宽度", "Outline width", 0, 8, integer = true, step = 1.0)

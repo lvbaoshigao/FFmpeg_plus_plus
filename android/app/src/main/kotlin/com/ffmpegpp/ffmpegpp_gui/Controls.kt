@@ -53,30 +53,30 @@ fun PageHeader(title: String, subtitle: String? = null, onBack: (() -> Unit)? = 
                actions: (@Composable RowScope.() -> Unit)? = null) {
     val glass = LocalStyle.current == Appearance.Glass
     val app = LocalMobile.current
-    Row(Modifier.fillMaxWidth().defaultMinSize(minHeight = 32.dp)
+    Row(Modifier.fillMaxWidth().defaultMinSize(minHeight = 48.dp)
         .padding(start = if (glass) 5.dp else if (onBack == null) 10.dp else 2.dp, end = if (glass) 5.dp else 4.dp,
             top = 2.dp, bottom = 2.dp),
         verticalAlignment = Alignment.CenterVertically) {
         if (onBack != null) LiquidIconButton(
             onClick = onBack, tonal = LocalStyle.current == Appearance.Glass,
-            modifier = if (LocalStyle.current == Appearance.Glass) Modifier.size(28.dp) else
-                Modifier.size(28.dp).background(MaterialTheme.colorScheme.surfaceContainer.copy(alpha = .78f), CircleShape),
+            modifier = if (LocalStyle.current == Appearance.Glass) Modifier.size(40.dp) else
+                Modifier.size(40.dp).background(MaterialTheme.colorScheme.surfaceContainer.copy(alpha = .78f), CircleShape),
         ) {
-            Icon(Icons.AutoMirrored.Rounded.ArrowBack, app.t("返回", "Back"), Modifier.size(14.dp))
+            Icon(Icons.AutoMirrored.Rounded.ArrowBack, app.t("返回", "Back"), Modifier.size(20.dp))
         }
         Box(Modifier.weight(1f).padding(start = if (onBack != null) 3.dp else 0.dp, end = 2.dp)) {
             @Composable fun Labels(modifier: Modifier) {
                 Column(modifier, verticalArrangement = Arrangement.Center) {
                     Text(title, Modifier.semantics { heading() }, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis,
-                        style = MaterialTheme.typography.titleLarge.copy(fontSize = 14.sp, lineHeight = 18.sp))
+                        style = MaterialTheme.typography.titleLarge.copy(fontSize = 16.sp, lineHeight = 20.sp))
                     if (!subtitle.isNullOrBlank()) Text(subtitle, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        style = MaterialTheme.typography.bodySmall.copy(fontSize = 10.sp, lineHeight = 12.sp),
+                        style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp, lineHeight = 16.sp),
                         maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
                 }
             }
             if (glass) HeaderCapsule {
-                Labels(Modifier.widthIn(max = 180.dp).defaultMinSize(minHeight = 28.dp)
-                    .padding(horizontal = 8.dp, vertical = 3.dp))
+                Labels(Modifier.widthIn(max = 220.dp).defaultMinSize(minHeight = 40.dp)
+                    .padding(horizontal = 10.dp, vertical = 6.dp))
             } else Labels(Modifier)
         }
         if (actions != null) HeaderCapsule(actions = actions)
@@ -175,14 +175,14 @@ private fun SecondaryAction(
     content: @Composable RowScope.() -> Unit,
 ) {
     val style = LocalStyle.current
-    val target = modifier.defaultMinSize(minWidth = 28.dp, minHeight = 24.dp)
-    val inset = PaddingValues(horizontal = 6.dp, vertical = 3.dp)
+    val target = modifier.sizeIn(minWidth = 40.dp, minHeight = 36.dp)
+    val inset = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
     if (style == Appearance.Material) {
         val source = remember { MutableInteractionSource() }
         val face = target.monetPress(source, enabled)
         CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides Dp.Unspecified) {
             val compact: @Composable RowScope.() -> Unit = {
-                ProvideTextStyle(MaterialTheme.typography.labelLarge.copy(fontSize = 12.sp, lineHeight = 14.sp)) { content() }
+                ProvideTextStyle(MaterialTheme.typography.labelLarge.copy(fontSize = 14.sp, lineHeight = 20.sp)) { content() }
             }
             if (outlined) OutlinedButton(onClick, face, enabled, interactionSource = source, contentPadding = inset, content = compact)
             else FilledTonalButton(onClick, face, enabled, interactionSource = source, contentPadding = inset, content = compact)
@@ -222,7 +222,7 @@ fun GlassDropdownMenu(
 internal fun MenuArrow(expanded: Boolean) {
     val angle by animateFloatAsState(if (expanded) 180f else 0f,
         if (LocalMotionDisabled.current) snap() else tween(180), label = "Menu arrow")
-    Icon(Icons.Rounded.ExpandMore, null, Modifier.size(14.dp).graphicsLayer { rotationZ = angle })
+    Icon(Icons.Rounded.ExpandMore, null, Modifier.size(18.dp).graphicsLayer { rotationZ = angle })
 }
 
 /** Only choices expose selection; command menus share the compact clickable row. */
@@ -244,16 +244,16 @@ internal fun AppMenuItem(
         selected == true && !glass -> colors.onSecondaryContainer
         else -> colors.onSurface
     }
-    Row(row.widthIn(min = 96.dp, max = 280.dp).heightIn(min = 28.dp)
+    Row(row.widthIn(min = 112.dp, max = 280.dp).heightIn(min = 40.dp)
         .then(if (selected == true) Modifier.background(selection) else Modifier)
         .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
-        .padding(horizontal = 6.dp, vertical = 3.dp),
-        horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
+        .padding(horizontal = 10.dp, vertical = 6.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
         CompositionLocalProvider(LocalContentColor provides ink,
-            LocalTextStyle provides MaterialTheme.typography.bodyMedium.copy(fontSize = 12.sp, lineHeight = 14.sp)) {
-            if (leadingIcon != null) Box(Modifier.size(14.dp), contentAlignment = Alignment.Center) { leadingIcon() }
+            LocalTextStyle provides MaterialTheme.typography.bodyMedium.copy(fontSize = 14.sp, lineHeight = 20.sp)) {
+            if (leadingIcon != null) Box(Modifier.size(18.dp), contentAlignment = Alignment.Center) { leadingIcon() }
             Box(Modifier.weight(1f)) { text() }
-            if (trailingIcon != null) Box(Modifier.size(14.dp), contentAlignment = Alignment.Center) { trailingIcon() }
+            if (trailingIcon != null) Box(Modifier.size(18.dp), contentAlignment = Alignment.Center) { trailingIcon() }
         }
     }
 }

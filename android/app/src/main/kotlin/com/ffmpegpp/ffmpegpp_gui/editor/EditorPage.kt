@@ -137,10 +137,10 @@ fun EditorPage(app: MobileApp) {
         val compactCanvas = canvasHeight < 280.dp
         // Keep optional actions in More before they squeeze the document name.
         val showAi = app.settings.optBoolean("aiEnabled", false) &&
-            maxWidth - 8.dp - toolbarHeight * 3 - 12.dp >= 96.dp
+            maxWidth - 8.dp - EditorHeaderMinHeight * 3 - 12.dp >= 112.dp
         val headerActions = if (showAi) 3 else 2
         val titleWidth = editorDocumentPillWidth(documentName, documentDetails,
-            (maxWidth - 8.dp - toolbarHeight * headerActions - 3.dp * (headerActions + 1)).coerceAtLeast(0.dp))
+            (maxWidth - 8.dp - EditorHeaderMinHeight * headerActions - 3.dp * (headerActions + 1)).coerceAtLeast(0.dp))
         val controlsWidth = if (panel == null || bottomPanel) maxWidth - 16.dp else maxWidth - panelWidth - 16.dp
         Box(Modifier.fillMaxWidth().height(canvasHeight)) {
             Row(Modifier.fillMaxSize()) {
@@ -148,7 +148,7 @@ fun EditorPage(app: MobileApp) {
                     if (panel == null) null else ::closePanel,
                     onManipulate = chrome::hide,
                     onZoom = { chrome.zoomFeedback = true; chrome.zoomPulse++ },
-                    minimapBottom = if (chrome.bottom) 40.dp else 12.dp,
+                    minimapBottom = if (chrome.bottom) 56.dp else 12.dp,
                     showMinimap = !chrome.right || canvasHeight >= 384.dp)
                 if (panel != null && !bottomPanel) {
                     AppSurface(Modifier.width(panelWidth).fillMaxHeight().padding(top = toolbarHeight + 8.dp, end = 4.dp, bottom = 4.dp)
@@ -160,34 +160,34 @@ fun EditorPage(app: MobileApp) {
             }
             if (chrome.top) Row(Modifier.align(Alignment.TopCenter).fillMaxWidth().padding(4.dp),
                 horizontalArrangement = Arrangement.spacedBy(3.dp), verticalAlignment = Alignment.CenterVertically) {
-                EditorRoundAction(NativePillIcon.ArrowLeft, s.t("返回", "Back"), toolbarHeight, ::back)
+                EditorRoundAction(NativePillIcon.ArrowLeft, s.t("返回", "Back"), EditorHeaderMinHeight, ::back)
                 EditorDocumentPill(documentName, documentDetails,
                     Modifier.width(titleWidth).height(toolbarHeight), { renaming = true })
                 Spacer(Modifier.weight(1f))
                 if (showAi)
-                    EditorRoundAction(NativePillIcon.Robot, s.t("AI 助手", "AI assistant"), toolbarHeight) { app.go("chat") }
-                EditorRoundAction(NativePillIcon.Save, s.t("保存", "Save"), toolbarHeight) {
+                    EditorRoundAction(NativePillIcon.Robot, s.t("AI 助手", "AI assistant"), EditorHeaderMinHeight) { app.go("chat") }
+                EditorRoundAction(NativePillIcon.Save, s.t("保存", "Save"), EditorHeaderMinHeight) {
                     s.applyCurrent(); draft.discard(); s.saved(); app.toast(s.t("已应用节点图", "Graph applied"))
                 }
             } else EditorEdgeHandle(Modifier.align(Alignment.TopCenter), "top", s.t("显示顶部工具栏", "Show top toolbar")) { chrome.top = true }
             if (chrome.bottom) EditorControlPill(Modifier.align(Alignment.BottomStart).padding(start = 8.dp, bottom = 8.dp)
                 .widthIn(max = controlsWidth.coerceAtLeast(EditorControlSize)).testTag("editor-bottom-toolbar")) {
-                EditorBottomActions(s, compactCanvas || controlsWidth < 124.dp)
+                EditorBottomActions(s, compactCanvas || controlsWidth < 184.dp)
             } else EditorEdgeHandle(Modifier.align(Alignment.BottomCenter),
                 "bottom", s.t("显示底部工具栏", "Show bottom toolbar")) { chrome.bottom = true }
             if (chrome.left || chrome.zoomFeedback) EditorControlPill(Modifier.align(Alignment.CenterStart)
                 .padding(start = 8.dp).testTag("editor-zoom-toolbar")) {
                 @Composable fun ZoomControls() {
-                    val smallestPercent = with(LocalDensity.current) { 7.dp.toSp().value.coerceAtMost(7f).sp }
+                    val smallestPercent = with(LocalDensity.current) { 10.dp.toSp().value.coerceAtMost(10f).sp }
                     ActionIcon(NativePillIcon.Minus, s.t("缩小", "Zoom out")) { s.view.transform(s.view.center, 1 / 1.25f) }
                     TextButton({ s.view.fit(s.graph, s.hideLogic) },
-                        Modifier.size(28.dp, EditorControlSize).semantics { contentDescription = s.t("适应屏幕", "Fit screen") },
-                        contentPadding = PaddingValues(1.dp)) {
+                        Modifier.size(EditorControlSize).semantics { contentDescription = s.t("适应屏幕", "Fit screen") },
+                        contentPadding = PaddingValues(horizontal = 3.dp, vertical = 4.dp)) {
                         Text("${(s.view.zoom * 100).toInt()}%", Modifier.testTag("editor-zoom-percent"),
                             maxLines = 1, softWrap = false,
-                            autoSize = TextAutoSize.StepBased(minFontSize = smallestPercent, maxFontSize = 10.sp, stepSize = .5.sp),
+                            autoSize = TextAutoSize.StepBased(minFontSize = smallestPercent, maxFontSize = 12.sp, stepSize = .5.sp),
                             overflow = TextOverflow.Ellipsis,
-                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp, lineHeight = TextUnit.Unspecified))
+                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 12.sp, lineHeight = TextUnit.Unspecified))
                     }
                     ActionIcon(NativePillIcon.ZoomIn, s.t("放大", "Zoom in")) { s.view.transform(s.view.center, 1.25f) }
                 }
@@ -250,9 +250,9 @@ fun EditorPage(app: MobileApp) {
 
 @Composable
 private fun ActionIcon(icon: NativePillIcon, label: String, enabled: Boolean = true, click: () -> Unit, scale: Float) {
-    val size = if (LocalStyle.current == Appearance.Glass) 12f else 14f
+    val size = 18f
     LiquidIconButton(click, Modifier.size(EditorControlSize), enabled = enabled) {
-        TablerPillIcon(icon, label, Modifier.size((size * scale).coerceAtMost(16f).dp))
+        TablerPillIcon(icon, label, Modifier.size((size * scale).coerceAtMost(22f).dp))
     }
 }
 
@@ -288,7 +288,7 @@ private fun EditorSession.selectionSummary(): String? {
 
 @Composable
 private fun EditorBottomActions(s: EditorSession, compact: Boolean) {
-    Row(Modifier.padding(horizontal = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+    Row(Modifier.padding(2.dp), verticalAlignment = Alignment.CenterVertically) {
         ActionIcon(NativePillIcon.MoreVertical, s.t("更多操作", "More actions")) { s.panel = EditorPanel.Options }
         ActionIcon(NativePillIcon.Undo, s.t("撤销", "Undo"), s.canUndo, s::undo)
         ActionIcon(NativePillIcon.Redo, s.t("重做", "Redo"), s.canRedo, s::redo)
@@ -327,7 +327,7 @@ private fun EditorSheet(s: EditorSession, panel: EditorPanel, draft: EditorDraft
         if (compact) {
             Row(Modifier.fillMaxWidth().padding(start = 8.dp, end = 2.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text(heading, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis,
-                    style = MaterialTheme.typography.titleSmall.copy(fontSize = 12.sp, lineHeight = 14.sp))
+                    style = MaterialTheme.typography.titleSmall.copy(fontSize = 14.sp, lineHeight = 20.sp))
                 ActionIcon(NativePillIcon.Close, s.t("关闭面板", "Close panel"), click = close)
             }
         } else PageHeader(heading, null, close)

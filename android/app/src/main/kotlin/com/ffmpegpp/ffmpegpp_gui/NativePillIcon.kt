@@ -53,7 +53,7 @@ internal fun TablerPillIcon(
     Icon(
         painter = painterResource(icon.drawableRes),
         contentDescription = contentDescription,
-        modifier = modifier.size(14.dp),
+        modifier = modifier.size(20.dp),
         tint = tint,
     )
 }

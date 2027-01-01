@@ -140,7 +140,7 @@ internal fun FloatingBottomDock(
         }
     }
     val visible = selected >= 0 || touch != null
-    val pad = if (labels) 3.dp else 4.dp
+    val pad = 2.dp
     Box(modifier.padding(horizontal = if (labels) 8.dp else 4.dp, vertical = pad)) {
         // The shell is the only page sampler. Recording its already sampled
         // face and the tab glyphs for a second lens produced shifted doubles.

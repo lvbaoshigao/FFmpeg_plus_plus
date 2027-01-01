@@ -37,8 +37,8 @@ internal fun EditorChoiceRow(options: Map<String, String>, value: String, choose
     Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
         options.forEach { (id, label) ->
             AppFilterChip(value == id, { choose(id) }, { Text(label, maxLines = 1, softWrap = false,
-                style = MaterialTheme.typography.labelSmall.copy(fontSize = 12.sp, lineHeight = 14.sp)) },
-                Modifier.wrapContentWidth().heightIn(min = 24.dp))
+                style = MaterialTheme.typography.labelSmall.copy(fontSize = 14.sp, lineHeight = 20.sp)) },
+                Modifier.wrapContentWidth().heightIn(min = 36.dp))
         }
     }
 }
@@ -47,9 +47,9 @@ internal fun EditorChoiceRow(options: Map<String, String>, value: String, choose
 private fun Search(s: EditorSession, query: String, change: (String) -> Unit) {
     AppTextField(query, change, Modifier.fillMaxWidth().testTag("editor-library-search"), singleLine = true,
         label = { Text(s.t("搜索节点", "Search nodes"), maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis) },
-        leadingIcon = { TablerPillIcon(NativePillIcon.Search, null, Modifier.size(14.dp)) },
-        trailingIcon = { if (query.isNotEmpty()) LiquidIconButton({ change("") }, Modifier.size(24.dp)) {
-            TablerPillIcon(NativePillIcon.Close, s.t("清空", "Clear"), Modifier.size(12.dp)) } },
+        leadingIcon = { TablerPillIcon(NativePillIcon.Search, null, Modifier.size(20.dp)) },
+        trailingIcon = { if (query.isNotEmpty()) LiquidIconButton({ change("") }, Modifier.size(32.dp)) {
+            TablerPillIcon(NativePillIcon.Close, s.t("清空", "Clear"), Modifier.size(16.dp)) } },
         compact = true, compactLabel = s.t("搜索节点", "Search nodes"),
     )
 }
@@ -109,8 +109,8 @@ internal fun EditorToolbox(s: EditorSession, compact: Boolean = false) {
                             Box(Modifier.weight(1f).testTag("editor-library-search-area")) {
                                 Box(Modifier.fillMaxWidth(.8f)) { Search(s, query) { query = it } }
                             }
-                            if (compact && wire != null) LiquidIconButton({ filters = !filters }, Modifier.size(24.dp), tonal = filters) {
-                                TablerPillIcon(NativePillIcon.Adjustments, s.t("插入选项", "Insertion options"), Modifier.size(12.dp))
+                            if (compact && wire != null) LiquidIconButton({ filters = !filters }, Modifier.size(32.dp), tonal = filters) {
+                                TablerPillIcon(NativePillIcon.Adjustments, s.t("插入选项", "Insertion options"), Modifier.size(16.dp))
                             }
                         }
                         if (s.clipboard != null && s.insertAt != null) {
@@ -132,22 +132,22 @@ internal fun EditorToolbox(s: EditorSession, compact: Boolean = false) {
                         val favorite = entry.key in favorites
                         val add = { s.add(entry, if (insert && entry.category != "control") wire else null) }
                         val star: @Composable () -> Unit = {
-                            LiquidIconButton({ s.favorite(entry.key) }, Modifier.size(24.dp)) {
+                            LiquidIconButton({ s.favorite(entry.key) }, Modifier.size(32.dp)) {
                                 FavoriteStar(favorite,
                                     if (favorite) s.t("取消收藏", "Unfavorite") else s.t("收藏", "Favorite"),
-                                    modifier = Modifier.size(12.dp))
+                                    modifier = Modifier.size(16.dp))
                             }
                         }
                         CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides 0.dp) {
-                            AppSurface(onClick = add, modifier = Modifier.weight(1f).heightIn(min = 24.dp)
+                            AppSurface(onClick = add, modifier = Modifier.weight(1f).heightIn(min = 36.dp)
                                 .testTag("editor-library-card"), shape = RoundedCornerShape(8.dp),
                                 color = MaterialTheme.colorScheme.surfaceContainerHigh) {
                                 Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
-                                    Column(Modifier.weight(1f).padding(start = if (dense) 4.dp else 6.dp,
-                                        top = 2.dp, bottom = 2.dp)) {
+                                    Column(Modifier.weight(1f).padding(start = if (dense) 8.dp else 10.dp, end = 4.dp,
+                                        top = 6.dp, bottom = 6.dp)) {
                                         EditorLibraryTitle(s.t(entry.zh, entry.en), dense)
                                         if (listLayout) Text(groups[entry.category] + " · " + entry.key,
-                                            style = MaterialTheme.typography.bodySmall.copy(fontSize = 9.sp, lineHeight = 11.sp),
+                                            style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.sp, lineHeight = 14.sp),
                                             color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                     }
                                     star()
@@ -164,7 +164,7 @@ internal fun EditorToolbox(s: EditorSession, compact: Boolean = false) {
 
 @Composable
 private fun EditorLibraryTitle(title: String, dense: Boolean) {
-    val style = MaterialTheme.typography.labelSmall.copy(fontSize = if (dense) 11.sp else 12.sp, lineHeight = 14.sp)
+    val style = MaterialTheme.typography.labelSmall.copy(fontSize = if (dense) 13.sp else 14.sp, lineHeight = 20.sp)
     val density = LocalDensity.current
     val measurer = rememberTextMeasurer()
     val height = remember(title, style, density) {
@@ -190,11 +190,11 @@ private fun EditorToolboxLayout(s: EditorSession, layout: String, usage: Boolean
                     Triple("compact", NativePillIcon.GridDots, s.t("紧凑布局", "Compact layout")),
                 ).forEach { (value, icon, label) ->
                     val selected = layout == value
-                    Box(Modifier.size(18.dp).clip(CircleShape)
+                    Box(Modifier.size(32.dp).clip(CircleShape)
                         .background(if (selected) MaterialTheme.colorScheme.primaryContainer else androidx.compose.ui.graphics.Color.Transparent)
                         .selectable(selected, role = Role.RadioButton) { s.app.put("nodeEditorElementLayout", value) }
                         .semantics { contentDescription = label }, contentAlignment = Alignment.Center) {
-                        TablerPillIcon(icon, null, Modifier.size(10.dp), tint = if (selected) MaterialTheme.colorScheme.onPrimaryContainer
+                        TablerPillIcon(icon, null, Modifier.size(16.dp), tint = if (selected) MaterialTheme.colorScheme.onPrimaryContainer
                             else MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 }
@@ -202,9 +202,9 @@ private fun EditorToolboxLayout(s: EditorSession, layout: String, usage: Boolean
         }
         Spacer(Modifier.weight(1f))
         Box {
-            LiquidIconButton({ sortMenu = true }, Modifier.size(20.dp).semantics {
+            LiquidIconButton({ sortMenu = true }, Modifier.size(36.dp).semantics {
                 stateDescription = if (usage) s.t("按使用次数排序", "Sort by frequency") else s.t("按名称排序", "Sort by name")
-            }) { TablerPillIcon(NativePillIcon.SortDescending, s.t("排序", "Sort"), Modifier.size(12.dp)) }
+            }) { TablerPillIcon(NativePillIcon.SortDescending, s.t("排序", "Sort"), Modifier.size(16.dp)) }
             GlassDropdownMenu(sortMenu, { sortMenu = false }) {
                 listOf(false to s.t("按名称排序", "Sort by name"), true to s.t("按使用次数排序", "Sort by frequency"))
                     .forEach { (frequency, label) ->

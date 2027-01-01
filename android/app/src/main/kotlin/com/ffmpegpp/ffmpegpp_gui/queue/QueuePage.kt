@@ -251,7 +251,7 @@ internal fun QueueControls(app: MobileApp, task: QueueTask, start: () -> Unit, d
             else -> Unit
         }
         if ((task.status.active || task.status == QueueStatus.WAITING) && task.status != QueueStatus.CANCELLING) {
-            LiquidActionButton(onClick = { queue.cancel(task.id) }, modifier = Modifier.heightIn(min = 24.dp)) {
+            LiquidActionButton(onClick = { queue.cancel(task.id) }, modifier = Modifier.heightIn(min = 36.dp)) {
                 Text(app.t("停止", "Stop"), color = MaterialTheme.colorScheme.error, maxLines = 1, softWrap = false)
             }
         }
@@ -268,7 +268,7 @@ internal fun QueueControls(app: MobileApp, task: QueueTask, start: () -> Unit, d
 
 @Composable
 private fun QueueAction(icon: ImageVector, title: String, action: () -> Unit) {
-    LiquidActionButton(onClick = action, modifier = Modifier.heightIn(min = 24.dp)) {
+    LiquidActionButton(onClick = action, modifier = Modifier.heightIn(min = 36.dp)) {
         Icon(icon, null, Modifier.size(14.dp))
         Text(title, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
     }

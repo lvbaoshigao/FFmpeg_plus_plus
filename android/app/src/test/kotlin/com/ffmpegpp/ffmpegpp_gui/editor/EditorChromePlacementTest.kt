@@ -153,11 +153,20 @@ class EditorChromePlacementTest {
         entries.forEachIndexed { index, first ->
             entries.drop(index + 1).forEach { second -> assertSeparate(first.key, first.value, second.key, second.value) }
         }
+        val document = checkNotNull(pills["document"])
+        val title = compose.onNodeWithTag("editor-document-title", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+        val details = compose.onNodeWithTag("editor-document-details", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+        val horizontalInset = with(compose.density) { 12.dp.toPx() }
+        val verticalInset = with(compose.density) { 4.dp.toPx() }
+        assertTrue("Document title must retain left breathing room", title.left - document.left >= horizontalInset - 1f)
+        assertTrue("Document title must retain right breathing room", document.right - title.right >= horizontalInset - 1f)
+        assertTrue("Document title must not touch the top rim", title.top - document.top >= verticalInset - 1f)
+        assertTrue("Document details must not touch the bottom rim", document.bottom - details.bottom >= verticalInset - 1f)
         val bottom = checkNotNull(pills["bottom"])
-        assertTrue("Bottom actions must use at most half the former five-button width",
-            bottom.width <= with(compose.density) { (5 * 24 + 4).dp.toPx() } + 1f)
-        assertEquals("The bottom pill must have half its former 48dp height",
-            with(compose.density) { 24.dp.toPx() }, bottom.height, 1f)
+        assertTrue("Bottom actions must fit a readable five-button group",
+            bottom.width <= with(compose.density) { 184.dp.toPx() } + 1f)
+        assertEquals("The bottom pill must leave room for readable icons and a surrounding rim",
+            with(compose.density) { 40.dp.toPx() }, bottom.height, 1f)
         assertEquals("Bottom group must follow the canvas edge",
             with(compose.density) { 8.dp.toPx() }, canvas.bottom - bottom.bottom, 1f)
         val zoom = checkNotNull(pills["zoom"])
@@ -166,13 +175,13 @@ class EditorChromePlacementTest {
         assertEquals("Zoom must follow the visible canvas centre", canvas.center.y, zoom.center.y, 1f)
         if (canvas.height >= with(compose.density) { 280.dp.toPx() }) {
             assertTrue("The left zoom group must remain narrow",
-                zoom.width <= with(compose.density) { 28.dp.toPx() } + 1f)
-            assertEquals("Zoom must use half the former 144dp height",
-                with(compose.density) { 72.dp.toPx() }, zoom.height, 1f)
+                zoom.width <= with(compose.density) { 36.dp.toPx() } + 1f)
+            assertEquals("Zoom must retain readable individual controls",
+                with(compose.density) { 108.dp.toPx() }, zoom.height, 1f)
         } else {
             assertTrue("A short canvas needs a horizontal zoom group", zoom.width > zoom.height)
-            assertEquals("Horizontal zoom must use half the former 48dp height",
-                with(compose.density) { 24.dp.toPx() }, zoom.height, 1f)
+            assertEquals("Horizontal zoom must retain the regular control height",
+                with(compose.density) { 36.dp.toPx() }, zoom.height, 1f)
         }
         listOf("editor-zoom-toolbar", "editor-bottom-toolbar", "editor-node-toolbar")
             .forEach { assertActionsFit(it, canvas) }
@@ -190,8 +199,9 @@ class EditorChromePlacementTest {
     @Test fun portraitDefaultPanelAndSelectionKeepControlsSeparate() {
         launch()
         assertChromeFits()
-        assertTrue("The two-line header must use a compact 32dp face at the default text size",
-            bounds("editor-document-pill").height <= with(compose.density) { 32.dp.toPx() } + 1f)
+        val defaultHeader = bounds("editor-document-pill")
+        assertTrue("The two-line header must be readable without excessive height",
+            defaultHeader.height in with(compose.density) { 40.dp.toPx() - 1f..48.dp.toPx() + 1f })
         compose.onNodeWithTag("editor-minimap").assertExists()
         capture("portrait")
         compose.onNodeWithContentDescription("添加节点").performClick()

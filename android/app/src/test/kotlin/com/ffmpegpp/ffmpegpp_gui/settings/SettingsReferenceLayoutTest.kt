@@ -84,7 +84,7 @@ class SettingsReferenceLayoutTest {
 
     private fun roundAction(label: String): SemanticsNodeInteraction {
         val action = compose.onNodeWithContentDescription(label).assertIsDisplayed()
-            .assertWidthIsEqualTo(28.dp).assertHeightIsEqualTo(28.dp)
+            .assertWidthIsEqualTo(40.dp).assertHeightIsEqualTo(40.dp)
         val bounds = action.fetchSemanticsNode().boundsInRoot
         val touch = action.fetchSemanticsNode().touchBoundsInRoot
         assertTrue("$label keeps a touch region at least as large as its face", touch.width >= bounds.width && touch.height >= bounds.height)
@@ -162,7 +162,13 @@ class SettingsReferenceLayoutTest {
     @Test fun settingsDetailsKeepFloatingBackAndTitleAboveTheirScrollViewport() {
         settings()
         compose.onNodeWithText("主题与卡片").performClick()
-        compose.onAllNodesWithTag("selection-field-value", useUnmergedTree = true).onFirst().assertHeightIsEqualTo(28.dp)
+        compose.onAllNodesWithTag("selection-field-value", useUnmergedTree = true).onFirst().assertHeightIsEqualTo(36.dp)
+        val valueFace = compose.onAllNodesWithTag("selection-field-value", useUnmergedTree = true).onFirst().fetchSemanticsNode().boundsInRoot
+        val valueText = compose.onAllNodesWithTag("selection-field-text", useUnmergedTree = true).onFirst().fetchSemanticsNode().boundsInRoot
+        val horizontalInset = with(compose.density) { 8.dp.toPx() }
+        val verticalInset = with(compose.density) { 4.dp.toPx() }
+        assertTrue("Choice text keeps clear space from the pill edge", valueText.left - valueFace.left >= horizontalInset - 1f &&
+            valueText.top - valueFace.top >= verticalInset - 1f && valueFace.bottom - valueText.bottom >= verticalInset - 1f)
         val title = compose.onNodeWithText("主题与卡片", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
         val header = compose.onNodeWithTag("settings-floating-header").fetchSemanticsNode().boundsInRoot
         val content = compose.onNodeWithTag("settings-detail-content")
@@ -203,11 +209,11 @@ class SettingsReferenceLayoutTest {
         compose.onNode(hasSetTextAction()).assertDoesNotExist()
         singleLine("管理插件源")
         custom.forEach { compose.onNodeWithText(it.url).assertIsDisplayed() }
-        compose.onAllNodesWithText("管理令牌").onFirst().assertHeightIsEqualTo(24.dp)
-        compose.onAllNodesWithText("移除").onFirst().assertHeightIsEqualTo(24.dp)
+        compose.onAllNodesWithText("管理令牌").onFirst().assertHeightIsEqualTo(36.dp)
+        compose.onAllNodesWithText("移除").onFirst().assertHeightIsEqualTo(36.dp)
         roundAction("搜索插件源")
         val add = compose.onNodeWithContentDescription("新增软件源").assertIsDisplayed()
-            .assertWidthIsEqualTo(28.dp).assertHeightIsEqualTo(28.dp)
+            .assertWidthIsEqualTo(44.dp).assertHeightIsEqualTo(44.dp)
         val addBounds = add.fetchSemanticsNode().boundsInRoot
         assertEquals(addBounds.width, addBounds.height, 1f)
         assertTrue("The add action must float at the lower right", addBounds.left > view.width * .7f && addBounds.top > view.height * .7f)

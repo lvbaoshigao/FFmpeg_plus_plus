@@ -160,16 +160,16 @@ internal fun GlassTextButton(
         else -> colors.onPrimaryContainer
     }
     CompositionLocalProvider(LocalContentColor provides ink,
-        LocalTextStyle provides MaterialTheme.typography.labelLarge.copy(fontSize = 12.sp, lineHeight = 14.sp)) {
+        LocalTextStyle provides MaterialTheme.typography.labelLarge.copy(fontSize = 14.sp, lineHeight = 20.sp)) {
         Row(
-            modifier.sizeIn(minWidth = 24.dp, minHeight = 24.dp)
+            modifier.sizeIn(minWidth = 40.dp, minHeight = 36.dp)
                 .clickable(source, indication = null, enabled = enabled, role = Role.Button, onClick = onClick)
-                .wrapContentHeight().heightIn(min = if (primary) 26.dp else 24.dp)
+                .wrapContentHeight().heightIn(min = 36.dp)
                 .glassPress(source, enabled, squeeze = true)
                 .glassButtonFace(tint, enabled, primary, outlined = tone == ActionTone.Outlined)
                 .clip(CircleShape).indication(source, ripple())
-                .padding(horizontal = if (primary) 8.dp else 6.dp, vertical = 3.dp),
-            horizontalArrangement = Arrangement.spacedBy(if (primary) 0.dp else 3.dp, Alignment.CenterHorizontally),
+                .padding(horizontal = 12.dp, vertical = 6.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
             verticalAlignment = Alignment.CenterVertically,
             content = content,
         )
@@ -187,9 +187,9 @@ internal fun LiquidPrimaryButton(
     else {
         val source = remember { MutableInteractionSource() }
         CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides Dp.Unspecified) {
-            Button(onClick, modifier.defaultMinSize(minWidth = 28.dp, minHeight = 26.dp).monetPress(source, enabled), enabled,
-                interactionSource = source, contentPadding = PaddingValues(horizontal = 8.dp, vertical = 3.dp)) {
-                ProvideTextStyle(MaterialTheme.typography.labelLarge.copy(fontSize = 12.sp, lineHeight = 14.sp)) { content() }
+            Button(onClick, modifier.sizeIn(minWidth = 40.dp, minHeight = 36.dp).monetPress(source, enabled), enabled,
+                interactionSource = source, contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)) {
+                ProvideTextStyle(MaterialTheme.typography.labelLarge.copy(fontSize = 14.sp, lineHeight = 20.sp)) { content() }
             }
         }
     }
@@ -205,8 +205,8 @@ internal fun LiquidIconButton(
     content: @Composable () -> Unit,
 ) {
     val source = remember { MutableInteractionSource() }
-    val target = modifier.size(28.dp)
-    val compactIcon: @Composable () -> Unit = { Box(Modifier.size(14.dp), contentAlignment = Alignment.Center) { content() } }
+    val target = modifier.size(40.dp)
+    val compactIcon: @Composable () -> Unit = { Box(Modifier.size(20.dp), contentAlignment = Alignment.Center) { content() } }
     if (LocalStyle.current != Appearance.Glass) {
         val face = target.monetPress(source, enabled)
         CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides Dp.Unspecified) {
