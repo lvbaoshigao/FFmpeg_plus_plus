@@ -13,6 +13,7 @@
 #include <QItemSelectionModel>
 #include <QListWidget>
 #include <QScrollBar>
+#include <QScrollArea>
 #include <QMainWindow>
 #include <QMimeData>
 #include <QScopeGuard>
@@ -239,6 +240,71 @@ private slots:
                 QCOMPARE(view->horizontalScrollBar()->maximum(), 0);
             }
         }
+    }
+    void compactDockKeepsGenericSelectionAndActionsVisible() {
+        const auto previous = qApp->property("ffmpegpp.applicationLanguage");
+        const auto restore = qScopeGuard([previous] { qApp->setProperty("ffmpegpp.applicationLanguage", previous); });
+        qApp->setProperty("ffmpegpp.applicationLanguage", QStringLiteral("en"));
+        NodeLibraryPanel panel(nullptr, QStringLiteral("compact-dock"));
+        panel.setCategory("generic");
+        panel.resize(260, 450);
+        panel.show();
+        auto* view = panel.entryList();
+        auto* media = panel.mediaTypeSelector();
+        auto* add = panel.findChild<QPushButton*>("library_create");
+        auto* favorite = panel.findChild<QPushButton*>("library_favorite");
+        QVERIFY(add && favorite);
+        QTRY_VERIFY(view->viewport()->width() > 180);
+        for (const auto& key : {"mediaConvert", "mediaCrop"}) {
+            const auto* item = view->item(panel.visibleEntryKeys().indexOf(key));
+            QVERIFY(item);
+            const auto rect = view->visualItemRect(item);
+            QVERIFY(rect.height() <= view->fontMetrics().height() + 20);
+        }
+        view->setCurrentRow(view->count() - 1);
+        QTRY_VERIFY(media->isVisible() && add->isVisible() && favorite->isVisible());
+        QTRY_VERIFY(view->viewport()->rect().contains(view->visualItemRect(view->currentItem())));
+        QVERIFY(!add->isEnabled());
+        QVERIFY(view->height() >= 2 * view->fontMetrics().height());
+        for (auto* control : QList<QWidget*>{media, add, favorite})
+            QVERIFY(panel.rect().contains(QRect(control->mapTo(&panel, QPoint()), control->size())));
+        panel.setGenericMediaType(MediaType::video);
+        QVERIFY(add->isEnabled());
+        QSignalSpy resets(view->model(), &QAbstractItemModel::modelReset);
+        panel.setSearchText("media");
+        resets.clear();
+        panel.setCategory("video");
+        QCOMPARE(resets.size(), 1);
+        QVERIFY(panel.searchText().isEmpty());
+        QVERIFY(media->isHidden());
+    }
+    void longPluginPreviewScrollsWithoutDisplacingResultsOrActions() {
+        NodeLibraryPanel panel(nullptr, QStringLiteral("compact-plugin"));
+        const QString title(120, QLatin1Char('W'));
+        const QString description(540, QLatin1Char('M'));
+        panel.setPluginEntries({{"long", "plugin", title, "One", description, "plugin", {}, {}},
+                                {"short", "plugin", "短", "Two", "短说明", "plugin", {}, {}}});
+        panel.setCategory("plugin");
+        panel.resize(260, 450);
+        panel.show();
+        auto* view = panel.entryList();
+        auto* scroll = panel.findChild<QScrollArea*>("library_preview_scroll");
+        auto* add = panel.findChild<QPushButton*>("library_create");
+        auto* detail = panel.findChild<QLabel*>("library_preview_description");
+        QVERIFY(add && scroll && detail);
+        view->setCurrentRow(0);
+        QTRY_VERIFY(scroll->verticalScrollBar()->maximum() > 0);
+        QCOMPARE(scroll->horizontalScrollBar()->maximum(), 0);
+        QCOMPARE(panel.previewTitle()->text(), title);
+        QCOMPARE(detail->text(), description);
+        for (auto* label : {panel.previewTitle(), detail})
+            QTRY_VERIFY(label->height() >= label->heightForWidth(label->width()));
+        QVERIFY(add->isVisible() && add->isEnabled());
+        QVERIFY(view->height() > scroll->height());
+        scroll->verticalScrollBar()->setValue(scroll->verticalScrollBar()->maximum());
+        view->setCurrentRow(1);
+        QTRY_COMPARE(scroll->verticalScrollBar()->maximum(), 0);
+        QCOMPARE(scroll->verticalScrollBar()->value(), 0);
     }
     void layoutPreferenceIsConsumedWithoutLibraryPersistence() {
         const auto scope = QStringLiteral("layout-consumer");

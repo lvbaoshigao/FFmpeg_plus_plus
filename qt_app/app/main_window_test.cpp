@@ -11,6 +11,7 @@
 #include "quick_mode.h"
 #include "project_media.h"
 #include "maintenance_settings.h"
+#include "motion.h"
 #include "workbench_pages.h"
 #include <QDialog>
 #include <QPlainTextEdit>
@@ -25,6 +26,7 @@
 #include <QApplication>
 #include <QClipboard>
 #include <QLineEdit>
+#include <QLayout>
 #include <QListWidget>
 #include <QMenu>
 #include <QMenuBar>
@@ -159,7 +161,7 @@ private slots:
             QCOMPARE(navigation->currentItem()->data(Qt::UserRole).toInt(), 0);
             QCOMPARE(navigation->currentItem()->text(), QStringLiteral("任务"));
             QVERIFY(!pane->isVisible());
-            QVERIFY(!window.statusBar()->isVisible());
+            QVERIFY(window.statusBar()->isVisible());
             auto* toQueue = window.findChild<QToolButton*>("shell_queue");
             auto* toTasks = window.findChild<QToolButton*>("shell_tasks");
             QVERIFY(toQueue && toQueue->isVisible() && toQueue->isEnabled());
@@ -170,7 +172,7 @@ private slots:
             QTest::mouseClick(toQueue, Qt::LeftButton);
             QVERIFY(!toTasks->isChecked() && toQueue->isChecked());
             QCOMPARE(router->currentIndex(), 1);
-            QVERIFY(!window.statusBar()->isVisible());
+            QVERIFY(window.statusBar()->isVisible());
             QVERIFY(!pane->isVisible());
             QVERIFY(toTasks->isVisible() && toTasks->isEnabled());
             QTest::mouseClick(toTasks, Qt::LeftButton);
@@ -213,6 +215,56 @@ private slots:
         sidebar->trigger();
         QVERIFY(!pane->isVisible());
         QVERIFY(!QSettings().value("ui/showSidebar", true).toBool());
+    }
+
+    void statusLogsToggleLeftDockWithoutNavigation() {
+        ffmpegpp::app::MainWindow window;
+        window.resize(1280, 900);
+        window.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&window));
+        auto* router = window.findChild<QStackedWidget*>("editor_router");
+        auto* logs = window.findChild<QToolButton*>("status_logs");
+        QVERIFY(router && logs);
+        QVERIFY(logs->isCheckable() && !logs->isChecked());
+        QVERIFY(!logs->icon().isNull());
+        QCOMPARE(logs->text(), QStringLiteral("日志"));
+        for (const int route : {7, 0, 1, 2}) {
+            window.navigateTo(route);
+            QVERIFY(window.statusBar()->isVisible());
+            QVERIFY(logs->isVisible() && logs->isEnabled());
+        }
+        auto* page = router->currentWidget();
+        QTest::mouseClick(logs, Qt::LeftButton);
+        auto* dock = window.findChild<QDockWidget*>("log_dock");
+        QVERIFY(dock);
+        QTRY_VERIFY(dock->isVisible());
+        QVERIFY(logs->isChecked());
+        QCOMPARE(window.dockWidgetArea(dock), Qt::LeftDockWidgetArea);
+        QCOMPARE(dock->allowedAreas(), Qt::DockWidgetAreas(Qt::LeftDockWidgetArea));
+        QVERIFY(!dock->isFloating());
+        auto* search = dock->findChild<QLineEdit*>("log_search");
+        QVERIFY(search && search->isVisible());
+        QCOMPARE(router->currentWidget(), page);
+
+        const auto out = qEnvironmentVariable("FFMPEGPP_RESUME_ARTIFACTS");
+        if (!out.isEmpty()) {
+            QVERIFY(QDir().mkpath(out));
+            QVERIFY(window.grab().save(QDir(out).filePath("qt-logs.png")));
+        }
+        QTest::mouseClick(logs, Qt::LeftButton);
+        QTRY_VERIFY(!dock->isVisible());
+        QVERIFY(!logs->isChecked());
+        QCOMPARE(router->currentWidget(), page);
+        QTest::mouseClick(logs, Qt::LeftButton);
+        QTRY_VERIFY(dock->isVisible());
+        QVERIFY(logs->isChecked());
+        QCOMPARE(window.findChild<QDockWidget*>("log_dock"), dock);
+        QCOMPARE(window.findChildren<QDockWidget*>("log_dock").size(), 1);
+        QVERIFY(dock->close());
+        QTRY_VERIFY(!dock->isVisible());
+        QVERIFY(!logs->isChecked());
+        QVERIFY(logs->isVisible());
+        QCOMPARE(router->currentWidget(), page);
     }
 
     void newTaskAndNewProjectUseSeparateWorkflows() {
@@ -713,6 +765,45 @@ private slots:
                  QByteArray::fromStdString(media->commands()->graph().toJson().dump()));
         QVERIFY(!media->dirty());
         QVERIFY(other->dirty() && other->commands()->graph().toJson() == unsaved);
+    }
+
+    void rapidSectionSwitchesKeepCardOrderAndSearchCancelsEntrance() {
+        ffmpegpp::app::MainWindow window;
+        window.openSettingsWindow("all");
+        auto* dialog = window.findChild<QMainWindow*>("settings_window");
+        QVERIFY(dialog && QTest::qWaitForWindowExposed(dialog));
+        auto* page = dialog->findChild<QScrollArea*>("settings_page");
+        auto* section = dialog->findChild<QComboBox*>("settings_section");
+        auto* search = dialog->findChild<QLineEdit*>("settings_search");
+        QVERIFY(page && section && search);
+        auto* layout = page->widget()->layout();
+        auto* canvas = page->findChild<QWidget*>("settings_canvas_panel");
+        auto* appearance = page->findChild<QWidget*>("settings_appearance_panel");
+        const int position = layout->indexOf(canvas);
+        QVERIFY(position >= 0 && appearance);
+        for (int i = 0; i < 10; ++i) {
+            section->setCurrentIndex(section->findData(i % 2 ? "editor" : "general"));
+            QCOMPARE(canvas->isVisible(), bool(i % 2));
+            QCOMPARE(appearance->isVisible(), !bool(i % 2));
+            QCOMPARE(layout->indexOf(canvas), position);
+        }
+        QCoreApplication::processEvents();
+        auto* viewport = page->viewport();
+        QVERIFY(viewport->findChildren<ffmpegpp::theme::Motion*>("entrance", Qt::FindDirectChildrenOnly).size() <= 1);
+        search->setText(QStringLiteral("减少动态效果"));
+        QVERIFY(!viewport->graphicsEffect());
+        QVERIFY(appearance->isVisible() && !canvas->isVisible());
+        search->clear();
+        QVERIFY(canvas->isVisible() && !appearance->isVisible());
+        QCOMPARE(layout->indexOf(canvas), position);
+        section->setCurrentIndex(section->findData("all"));
+        search->setText(QStringLiteral("草稿保存间隔"));
+        QCoreApplication::processEvents();
+        QVERIFY(!viewport->graphicsEffect());
+        search->clear();
+        QVERIFY(appearance->isVisible() && canvas->isVisible());
+        QVERIFY(page->findChild<QWidget*>("settings_language_panel")->isVisible());
+        QCOMPARE(layout->indexOf(canvas), position);
     }
 
     void reducedMotionAppliesBeforeVisitingSettings() {

@@ -2,6 +2,7 @@
 
 #include <QHash>
 #include <QKeySequence>
+#include <QList>
 #include <QMainWindow>
 #include <QMetaObject>
 #include <QPointer>
@@ -73,6 +74,10 @@ private:
         bool libraryVisible = false;
         bool aiVisible = false;
     };
+    struct HiddenNavigationWidget {
+        QPointer<QWidget> widget;
+        Qt::Edge edge;
+    };
 
     void createDocks();
     void saveWindowLayout();
@@ -91,6 +96,10 @@ private:
     void syncCommandAction(const QString& key);
     void syncViewActions();
     void syncZoomValue();
+    void hideNavigationChrome();
+    void revealNavigationChrome(Qt::Edge edge);
+    void restoreNavigationChrome();
+    void syncCanvasRevealEdges();
     void syncAiDock();
     void syncFileActions();
     void validateActiveEditor();
@@ -127,6 +136,7 @@ private:
     QHash<QString, QMetaObject::Connection> commandActionConnections_;
     QHash<EditorWorkspace*, DocumentUi> documentUi_;
     QHash<EditorWorkspace*, QPointer<QWidget>> aiChats_;
+    QList<HiddenNavigationWidget> hiddenNavigationWidgets_;
     QString pluginRoot_;
     quint64 nextDocumentOrdinal_ = 1;
     bool pluginStateKnown_ = false;

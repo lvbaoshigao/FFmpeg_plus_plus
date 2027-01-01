@@ -1,9 +1,12 @@
 #include "canvas_view.h"
 #include <QFocusEvent>
 #include <QDragEnterEvent>
+#include <QHelpEvent>
 #include <QMimeData>
 #include <QKeyEvent>
 #include <QMouseEvent>
+#include <QNativeGestureEvent>
+#include <QToolTip>
 #include <QWheelEvent>
 #include <cmath>
 
@@ -14,11 +17,51 @@ bool multiSelect(Qt::KeyboardModifiers modifiers) {
     return modifiers.testFlag(Qt::ControlModifier);
 }
 }
+bool CanvasView::event(QEvent* event) {
+    if (event->type() == QEvent::NativeGesture) {
+        auto* gesture = static_cast<QNativeGestureEvent*>(event);
+        if (gesture->gestureType() == Qt::ZoomNativeGesture) {
+            if (gesture_ != Gesture::none) finishGesture(false);
+            zoomAt(zoom() * std::exp(gesture->value()), gesture->position());
+            emit zoomGestureUpdated();
+            event->accept();
+            return true;
+        }
+    }
+    if (event->type() == QEvent::ToolTip && gesture_ == Gesture::none) {
+        auto* help = static_cast<QHelpEvent*>(event);
+        if (!miniMapVisible_ || !miniMapRect().contains(help->pos())) {
+            const auto* node = findNode(hitNode(help->pos()));
+            if (node && (zoom() < 0.6 || node->title.text() != node->fullTitle)) {
+                const QRectF area(worldToViewport(node->rect.topLeft()), worldToViewport(node->rect.bottomRight()));
+                QToolTip::showText(help->globalPos(), QStringLiteral("<span>%1</span>").arg(node->fullTitle.toHtmlEscaped()),
+                                   this, area.toAlignedRect());
+                return true;
+            }
+        }
+    }
+    return QWidget::event(event);
+}
 void CanvasView::navigateMiniMap(QPointF point) { centerOn(miniMapProjection().toWorld(point)); }
 void CanvasView::mousePressEvent(QMouseEvent* event) {
     if (gesture_ != Gesture::none) return;
+    if (event->button() == Qt::LeftButton) {
+        const auto point = event->position();
+        const auto reveal = [&](Qt::Edge edge, bool contains) {
+            if (!contains || !revealEdges_.testFlag(edge)) return false;
+            emit edgeRevealRequested(edge);
+            event->accept();
+            return true;
+        };
+        if (reveal(Qt::TopEdge, point.y() < 18) ||
+            reveal(Qt::BottomEdge, point.y() >= height() - 18) ||
+            reveal(Qt::LeftEdge, point.x() < 18) ||
+            reveal(Qt::RightEdge, point.x() >= width() - 18)) return;
+    }
     setFocus(Qt::MouseFocusReason);
     pressView_ = lastView_ = event->position();
+    lastGlobal_ = event->globalPosition();
+    panStarted_ = false;
     dragDelta_ = {};
     gestureButton_ = event->button();
     if (event->button() == Qt::MiddleButton || event->button() == panButton_ ||
@@ -103,11 +146,6 @@ void CanvasView::previewDrag(QPointF delta) {
         updateEdgePath(edge);
         damage |= edge.bounds;
     }
-    // Overview labels can extend beyond a card at low zoom.
-    if (zoom() < 0.6 && nodes_.size() <= 24) {
-        update();
-        return;
-    }
     const QRectF screen(worldToViewport(damage.topLeft()), worldToViewport(damage.bottomRight()));
     const auto dirty = screen.adjusted(-8, -8, 8, 8).intersected(QRectF(rect()));
     if (!dirty.isEmpty()) update(dirty.toAlignedRect());
@@ -116,9 +154,16 @@ void CanvasView::previewDrag(QPointF delta) {
 void CanvasView::mouseMoveEvent(QMouseEvent* event) {
     const auto point = event->position();
     switch (gesture_) {
-    case Gesture::pan:
-        setViewport({viewport_.offset + point - lastView_, zoom()});
+    case Gesture::pan: {
+        const auto delta = event->globalPosition() - lastGlobal_;
+        setViewport({viewport_.offset + delta, zoom()});
+        lastGlobal_ = event->globalPosition();
+        if (!panStarted_ && (point - pressView_).manhattanLength() >= 3) {
+            panStarted_ = true;
+            emit panStarted();
+        }
         break;
+    }
     case Gesture::nodes:
     case Gesture::block: {
         const auto offset = point - pressView_;
@@ -199,7 +244,7 @@ void CanvasView::mouseReleaseEvent(QMouseEvent* event) {
             else emit connectionRequested(*to, from);
         }
     } else {
-        const bool context = event->button() == Qt::RightButton &&
+        const bool context = !panStarted_ && event->button() == Qt::RightButton &&
                              (gesture_ == Gesture::pan || gesture_ == Gesture::box || gesture_ == Gesture::nodes ||
                               gesture_ == Gesture::block || gesture_ == Gesture::context) &&
                              (event->position() - pressView_).manhattanLength() < 3;
@@ -227,6 +272,7 @@ void CanvasView::wheelEvent(QWheelEvent* event) {
     if (gesture_ != Gesture::none) finishGesture(false);
     const double steps = event->angleDelta().isNull() ? event->pixelDelta().y() / 120.0 : event->angleDelta().y() / 120.0;
     zoomAt(zoom() * std::pow(1.15, steps), event->position());
+    if (steps != 0) emit zoomGestureUpdated();
     event->accept();
 }
 void CanvasView::keyPressEvent(QKeyEvent* event) {

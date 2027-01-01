@@ -57,6 +57,7 @@
 #include <QSettings>
 #include <QSignalBlocker>
 #include <QStyle>
+#include <QTextLayout>
 #include <QTimer>
 #include <QUuid>
 #include <QVBoxLayout>
@@ -758,7 +759,9 @@ public:
         if (queue_) connect(queue_, &QObject::destroyed, this, [this] { queue_ = nullptr; updateStatus(); });
         if (editor_) {
             connect(editor_, &QObject::destroyed, this, [this] { editor_ = nullptr; cancelProbe(); updateStatus(); });
-            connect(editor_, &EditorWorkspace::documentChanged, this, [this] { if (isVisible()) render(); });
+            connect(editor_, &EditorWorkspace::documentChanged, this, [this] {
+                if (isVisible()) refreshConfigurations();
+            });
         }
         retranslate();
         if (qApp) qApp->installEventFilter(this);
@@ -803,7 +806,7 @@ public:
         return added;
     }
 protected:
-    void showEvent(QShowEvent* event) override { QWidget::showEvent(event); render(); }
+    void showEvent(QShowEvent* event) override { QWidget::showEvent(event); refreshConfigurations(); }
     bool eventFilter(QObject* watched, QEvent* event) override {
         if (watched == qApp && event->type() == QEvent::DynamicPropertyChange &&
             static_cast<QDynamicPropertyChangeEvent*>(event)->propertyName() == general_settings::revisionProperty) {
@@ -845,6 +848,7 @@ private:
     }
     void retranslate() {
         translateWidgetTree(this);
+        list_->retranslate();
         instruction_->setText(projectMediaText(QStringLiteral("或点击图标选择文件")));
         open_->setText(projectMediaText(QStringLiteral("手动编辑")));
         applyFile_->setText(projectMediaText(QStringLiteral("应用节点文件…")));
@@ -1346,6 +1350,19 @@ private:
         settings.sync();
         storageFailed_ = settings.status() != QSettings::NoError;
     }
+    // The editor can save a graph while this page is hidden. Only this badge
+    // and its actions change. Keep the grid, selection and scroll position.
+    void refreshConfigurations() {
+        const QSettings settings;
+        const QSignalBlocker blocker(list_);
+        for (int row = 0; row < list_->count(); ++row) {
+            auto* item = list_->item(row);
+            const bool configured = settings.contains(graphKey(item->data(idRole).toString()));
+            if (configured != item->data(media_cards::configuredRole).toBool())
+                item->setData(media_cards::configuredRole, configured);
+        }
+        updateStatus();
+    }
     void render() {
         const QSignalBlocker blocker(list_);
         const auto current = currentId();
@@ -1528,6 +1545,7 @@ private:
     }
     void startPending() {
         if (running_) return;
+        if (std::ranges::none_of(records_, [](const auto& record) { return record.state == QStringLiteral("pending"); })) return;
         QStringList paths, ids;
         for (auto& record : records_) if (record.state == QStringLiteral("pending")) {
             if (!QFileInfo(record.path).isFile()) {

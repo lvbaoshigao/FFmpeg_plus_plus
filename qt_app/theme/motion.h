@@ -30,4 +30,6 @@ private:
 };
 
 void reveal(QWidget* widget);
+// Drop a cached entrance frame before showing new interactive content.
+void finishReveal(QWidget* widget);
 } // namespace ffmpegpp::theme

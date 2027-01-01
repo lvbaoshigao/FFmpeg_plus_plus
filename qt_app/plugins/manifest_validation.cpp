@@ -65,7 +65,8 @@ namespace ffmpegpp::plugins::detail  {
         Version version(const std::string& s)  {
             require(s.size()<=256,"Version too long");
             std::smatch m;
-            require(std::regex_match(s,m,std::regex(R"(^(0|[1-9][0-9]*)[.](0|[1-9][0-9]*)[.](0|[1-9][0-9]*)(-([0-9A-Za-z-]+([.][0-9A-Za-z-]+)*))?([+]([0-9A-Za-z-]+([.][0-9A-Za-z-]+)*))?$)")),"Invalid semantic version: "+s);
+            static const std::regex semanticVersion(R"(^(0|[1-9][0-9]*)[.](0|[1-9][0-9]*)[.](0|[1-9][0-9]*)(-([0-9A-Za-z-]+([.][0-9A-Za-z-]+)*))?([+]([0-9A-Za-z-]+([.][0-9A-Za-z-]+)*))?$)");
+            require(std::regex_match(s,m,semanticVersion),"Invalid semantic version: "+s);
             Version v {
                 {
                     m[1],m[2],m[3]
@@ -203,7 +204,8 @@ namespace ffmpegpp::plugins::detail  {
         bool result=true;
         for(auto& token:tokens) {
             std::smatch m;
-            require(std::regex_match(token,m,std::regex(R"(^(>=|<=|>|<|=)?(.+)$)")),"Invalid comparator");
+            static const std::regex comparator(R"(^(>=|<=|>|<|=)?(.+)$)");
+            require(std::regex_match(token,m,comparator),"Invalid comparator");
             auto c=compare(v,version(m[2]));
             std::string op=m[1];
             result=result&&(op==">="?c>=0:op=="<="?c<=0:op==">"?c>0:op=="<"?c<0:c==0);

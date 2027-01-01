@@ -11,8 +11,10 @@
 #include <QMainWindow>
 #include <QDialog>
 #include <QDockWidget>
+#include <QDynamicPropertyChangeEvent>
 #include <QLayout>
 #include <QLabel>
+#include <QLineEdit>
 #include <QPointer>
 #include <QTimer>
 #include <QKeyEvent>
@@ -21,6 +23,7 @@
 #include <QMouseEvent>
 #include <QPainter>
 #include <QPainterPath>
+#include <QStyleOptionFrame>
 #include <QToolButton>
 #include <QTextDocument>
 #include <QWindow>
@@ -140,6 +143,36 @@ private:
 };
 
 namespace {
+void fitSearchPlaceholder(QLineEdit* field) {
+    // Plugin and skill searches share a field with a context-dependent prompt
+    // owned by their page. Only adapt the two static caption prompts here.
+    QString full;
+    if (field->objectName() == QLatin1String("settings_search"))
+        full = localize(QStringLiteral("搜索设置…"));
+    else if (field->objectName() == QLatin1String("home_search"))
+        full = localize(QStringLiteral("搜索任务、节点配置、日志和设置"));
+    else return;
+
+    QStyleOptionFrame frame;
+    frame.initFrom(field);
+    const auto* style = field->style();
+    frame.lineWidth = style->pixelMetric(QStyle::PM_DefaultFrameWidth, &frame, field);
+    const auto contents = style->subElementRect(QStyle::SE_LineEditContents, &frame, field);
+    // QLineEdit::textMargins() excludes action buttons. Reserve both the
+    // leading search icon and trailing clear action, plus Qt's text insets.
+    const int action = style->pixelMetric(QStyle::PM_LineEditIconSize, &frame, field)
+                     + 2 * style->pixelMetric(QStyle::PM_LineEditIconMargin, &frame, field);
+    const auto margins = field->textMargins();
+    const int room = contents.width() - margins.left() - margins.right() - 2 * action - 4;
+    const auto metrics = field->fontMetrics();
+    if (metrics.horizontalAdvance(full) > room) {
+        full = localize(QStringLiteral("搜索"));
+        if (metrics.horizontalAdvance(full) > room) full.clear();
+    }
+    // Preserve the page's full accessible name, tooltip and any typed query.
+    if (field->placeholderText() != full) field->setPlaceholderText(full);
+}
+
 void setLabel(QToolButton* button, const QString& source) {
     const auto label = localize(source);
     button->setAccessibleName(label);
@@ -256,6 +289,9 @@ void WindowBar::updateFrame(bool stateChanged) {
 }
 
 bool WindowBar::eventFilter(QObject* watched, QEvent* event) {
+    if (watched == qApp && event->type() == QEvent::DynamicPropertyChange && center_ &&
+        static_cast<QDynamicPropertyChangeEvent*>(event)->propertyName() == general_settings::revisionProperty)
+        updateCenter();
     // Existing user shortcuts are resolved before KeyPress. Never steal text
     // input, keys belonging to another window, or keys in a popup menu.
     if ((event->type() == QEvent::ShortcutOverride || event->type() == QEvent::KeyPress) && isVisible()) {
@@ -371,6 +407,7 @@ void WindowBar::updateCenter() {
     const int h = qMin(28, height() - 4);
     center_->setGeometry(x, (height() - h) / 2, w, h);
     center_->show();
+    if (auto* field = qobject_cast<QLineEdit*>(center_.data())) fitSearchPlaceholder(field);
 }
 
 void WindowBar::paintEvent(QPaintEvent* event) {

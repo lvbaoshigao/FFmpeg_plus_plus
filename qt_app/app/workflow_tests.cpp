@@ -2,8 +2,11 @@
 #include "editor_window.h"
 #include "editor_workspace.h"
 #include "general_settings.h"
+#include "home_page.h"
+#include "home_search.h"
 #include "main_window.h"
 #include "project_media.h"
+#include "property_panel.h"
 #include "quick_mode.h"
 #include "task_queue.h"
 #include "task_queue_worker.h"
@@ -966,7 +969,9 @@ private slots:
         auto* next = page->findChild<QPushButton*>("quick_mode_next");
         auto* back = page->findChild<QPushButton*>("quick_mode_back");
         auto* availableRow = page->findChild<QWidget*>("quick_mode_available_row");
-        QVERIFY(next && back && availableRow);
+        auto* available = page->findChild<QComboBox*>("quick_mode_available_steps");
+        auto* availableLabel = page->findChild<QLabel*>("quick_mode_available_label");
+        QVERIFY(next && back && availableRow && available && availableLabel);
         page->show();
         for (const auto& language : {QStringLiteral("zh"), QStringLiteral("en")}) {
             QVERIFY(applyApplicationLanguage(language));
@@ -977,6 +982,14 @@ private slots:
                         (stage == 2 ? next : back)->click();
                     QCoreApplication::processEvents();
                     QCOMPARE(availableRow->isVisible(), stage == 1);
+                    if (stage == 1) {
+                        QCOMPARE(availableLabel->buddy(), available);
+                        QTRY_VERIFY(availableLabel->geometry().bottom() < available->y());
+                        QTRY_COMPARE(available->width(), availableRow->contentsRect().width());
+                        QVERIFY(availableRow->rect().contains(available->geometry()));
+                        const QRect inPage(available->mapTo(page.get(), QPoint()), available->size());
+                        QVERIFY(page->rect().contains(inPage));
+                    }
                     auto* group = next->parentWidget();
                     auto buttons = group->findChildren<QPushButton*>(QString(), Qt::FindDirectChildrenOnly);
                     buttons.erase(std::remove_if(buttons.begin(), buttons.end(), [](auto* button) { return !button->isVisible(); }), buttons.end());
@@ -1022,6 +1035,18 @@ private slots:
         QVERIFY(!next->isEnabled());
         QVERIFY(available->findData(static_cast<int>(Type::speed)) >= 0);
         available->setCurrentIndex(available->findData(static_cast<int>(Type::speed)));
+        const QPersistentModelIndex speed(available->model()->index(available->currentIndex(), 0));
+        auto* form = page->findChild<widgets::PropertyPanel*>("quick_mode_parameters");
+        QVERIFY(form);
+        const int revision = form->revision();
+        list->setCurrentRow(0);
+        QCOMPARE(form->revision(), revision + 1);
+        list->setCurrentRow(1);
+        QCOMPARE(form->revision(), revision + 2);
+        auto* hint = form->findChild<QLabel*>("properties_hint");
+        QVERIFY(hint && hint->isHidden());
+        QVERIFY(speed.isValid());
+        QCOMPARE(available->currentData().toInt(), static_cast<int>(Type::speed));
         add->click();
         QCOMPARE(list->count(), 3);
         next->click();
@@ -1995,6 +2020,55 @@ private slots:
         QVERIFY(!queueHint->isHidden() && table->isHidden());
         QVERIFY(!selection->isVisible() && tip->isVisible());
     }
+    void homeCardsAdaptToLargeText() {
+        QVERIFY(applyApplicationLanguage("en"));
+        HomePage page(nullptr, [](int) {}, [](const QString&) {});
+        auto* tasks = page.findChild<QPushButton*>("home_tasks");
+        QVERIFY(tasks && tasks->hasHeightForWidth());
+        auto font = tasks->font();
+        font.setPointSize(18);
+        tasks->setFont(font);
+        QVERIFY(tasks->heightForWidth(285) > tasks->heightForWidth(700));
+        page.resize(760, 440);
+        page.show();
+        QTRY_VERIFY(tasks->height() >= tasks->heightForWidth(tasks->width()));
+        const auto english = tasks->accessibleDescription();
+        QVERIFY(applyApplicationLanguage("zh"));
+        QTRY_VERIFY(tasks->accessibleDescription() != english);
+        QCOMPARE(tasks->accessibleDescription(), tasks->toolTip());
+    }
+    void homeSearchWrapsAtTheDisplayedWidth() {
+        QWidget host;
+        host.resize(800, 540);
+        auto* search = new HomeSearch(&host);
+        search->setGeometry(20, 10, 340, 40);
+        auto* results = host.findChild<QListWidget*>("home_search_results");
+        QVERIFY(results);
+        auto font = results->font();
+        font.setPointSize(14);
+        results->setFont(font);
+        const auto hint = QStringLiteral("Studio recording · interview and audio mix · scene three · take four · final export");
+        search->setContentSearch([hint](const QString&, const QString&) {
+            return QList<HomeSearchResult>{{"task", "Interview.mp4", hint, "fixture"}};
+        });
+        host.show();
+        host.activateWindow();
+        search->setFocus();
+        QTRY_VERIFY(search->hasFocus());
+        search->setText("/task interview");
+        QTRY_VERIFY(results->isVisible() && results->count() == 1);
+        const auto rowHeight = [results] { return results->visualItemRect(results->item(0)).height(); };
+        QTRY_COMPARE(results->viewport()->height(), rowHeight());
+        const auto narrow = rowHeight();
+        QVERIFY(narrow > results->fontMetrics().height() * 3);
+        search->resize(720, 40);
+        QTRY_VERIFY(rowHeight() < narrow);
+        QTRY_COMPARE(results->viewport()->height(), rowHeight());
+        QCOMPARE(results->verticalScrollBar()->maximum(), 0);
+        QVERIFY(results->item(0)->data(Qt::AccessibleTextRole).toString().contains(hint));
+        search->resize(340, 40);
+        QTRY_COMPARE(rowHeight(), narrow);
+    }
     void projectImportAndFilterStates() {
         QTemporaryDir files;
         QVERIFY(files.isValid());
@@ -2035,7 +2109,7 @@ private slots:
         selectAll->click();
         QCOMPARE(list->item(0)->checkState(), Qt::Checked);
         QVERIFY(invert->isEnabled() && invertButton->isVisible());
-        QCOMPARE(invertButton->text(), QStringLiteral("Invert"));
+        QCOMPARE(invertButton->text(), QStringLiteral("Invert selection"));
         invertButton->click();
         QVERIFY(!mode->isChecked() && !invertButton->isVisible());
         QCOMPARE(list->item(0)->checkState(), Qt::Unchecked);
@@ -2183,10 +2257,12 @@ private slots:
         save("cards-light");
         QTRY_VERIFY(list->property("thumbnailCacheKiB").toInt() > 0);
         QVERIFY(list->property("thumbnailCacheKiB").toInt() <= 4096);
+        const QPersistentModelIndex firstCard(list->model()->index(0, 0));
         page->hide();
         QCOMPARE(list->property("thumbnailCacheKiB").toInt(), 0);
         page->show();
         QCoreApplication::processEvents();
+        QVERIFY(firstCard.isValid());
 
         QTest::mouseClick(list->viewport(), Qt::LeftButton, Qt::NoModifier, rect(0).bottomRight() - QPoint(70, 29));
         QTRY_VERIFY(menu->isVisible());
@@ -2264,6 +2340,12 @@ private slots:
         QCOMPARE(editor.mediaId(), QStringLiteral("one"));
         QCOMPARE(editor.commands()->graph().nodes.size(), 2u);
         QVERIFY(!settings.contains("project/mediaGraphs/one"));
+        QVERIFY(applyApplicationLanguage("en"));
+        page->resize(940, 480);
+        QCoreApplication::processEvents();
+        const auto translated = list->visualItemRect(list->item(0));
+        QTest::mouseClick(list->viewport(), Qt::LeftButton, Qt::NoModifier, translated.bottomRight() - QPoint(125, 29));
+        QCOMPARE(manual, 3);
     }
     void filePickerCancellationLeavesProjectUntouched() {
         EditorWorkspace editor;

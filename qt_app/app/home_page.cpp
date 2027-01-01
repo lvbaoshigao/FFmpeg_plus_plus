@@ -15,7 +15,7 @@
 #include <QResizeEvent>
 #include <QRandomGenerator>
 #include <QTextDocument>
-#include <QTextLayout>
+#include <QStaticText>
 #include <QVBoxLayout>
 #include <cmath>
 #include <utility>
@@ -25,34 +25,6 @@ namespace {
 QColor tint(QColor color, int alpha) {
     color.setAlpha(alpha);
     return color;
-}
-
-void drawWrappedDescription(QPainter& painter, const QRect& area, const QString& text) {
-    QTextLayout layout(text, painter.font());
-    QTextOption option;
-    option.setWrapMode(QTextOption::WrapAtWordBoundaryOrAnywhere);
-    layout.setTextOption(option);
-    QList<QTextLine> lines;
-    qreal y = 0;
-    bool truncated = false;
-    layout.beginLayout();
-    while (true) {
-        auto line = layout.createLine();
-        if (!line.isValid()) break;
-        line.setLineWidth(qMax(1, area.width()));
-        if (y + line.height() > area.height()) { truncated = true; break; }
-        line.setPosition(QPointF(0, y));
-        y += line.height();
-        lines.append(line);
-    }
-    layout.endLayout();
-    for (int index = 0; index < lines.size(); ++index) {
-        const auto& line = lines.at(index);
-        if (truncated && index == lines.size() - 1)
-            painter.drawText(QPointF(area.x(), area.y() + line.y() + line.ascent()),
-                painter.fontMetrics().elidedText(text.mid(line.textStart()), Qt::ElideRight, area.width()));
-        else line.draw(&painter, area.topLeft());
-    }
 }
 
 // Draw in logical coordinates. Curves and lettering stay sharp when the
@@ -65,7 +37,9 @@ public:
         setLocalizedText(this, subtitle(), {}, "accessibleDescription");
         setLocalizedText(this, subtitle(), {}, "toolTip");
         setCursor(Qt::PointingHandCursor);
-        setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
+        QSizePolicy policy(QSizePolicy::Expanding, QSizePolicy::Expanding);
+        policy.setHeightForWidth(true);
+        setSizePolicy(policy);
         setMinimumHeight(124);
         setMaximumHeight(172);
         connect(this, &QAbstractButton::pressed, this, [this] { press_.play(press_.valueOr(0.), 1., 90); });
@@ -73,6 +47,10 @@ public:
     }
     QSize sizeHint() const override { return {360, 158}; }
     QSize minimumSizeHint() const override { return {285, 124}; }
+    int heightForWidth(int width) const override {
+        prepareText(width, maximumHeight());
+        return qBound(minimumHeight(), qCeil(textHeight_) + 28, maximumHeight());
+    }
 private:
     void enterEvent(QEnterEvent* event) override {
         QPushButton::enterEvent(event);
@@ -84,6 +62,38 @@ private:
     }
     QString subtitle() const {
         return tasks_ ? QStringLiteral("导入媒体与管理队列") : QStringLiteral("管理节点图与模板");
+    }
+    // Hover moves the text by four pixels. Reserve this space up front so
+    // line breaks stay fixed and text shaping is reused for the entire motion.
+    void prepareText(int width, int height) const {
+        if (textArea_ == QSize(width, height) && bodyFont_ == font() &&
+            title_.text() == text() && description_.text() == accessibleDescription()) return;
+        textArea_ = {width, height};
+        bodyFont_ = font();
+        headingFont_ = bodyFont_;
+        headingFont_.setWeight(QFont::DemiBold);
+        headingFont_.setPointSizeF(width < 355 ? 16 : 18);
+        inset_ = width < 355 ? 20 : 28;
+        const int available = width - inset_ - 4;
+        smallArt_ = width < 355 || fontMetrics().horizontalAdvance(accessibleDescription()) > available - 136;
+        const auto prepare = [&](QStaticText& caption, const QString& value, const QFont& font, int space) {
+            QTextOption option;
+            option.setWrapMode(QTextOption::WrapAtWordBoundaryOrAnywhere);
+            caption.setTextFormat(Qt::PlainText);
+            caption.setText(value);
+            caption.setTextOption(option);
+            caption.setTextWidth(qMax(1, space));
+            caption.prepare(QTransform(), font);
+        };
+        const auto measure = [&](int space) {
+            prepare(title_, text(), headingFont_, space);
+            prepare(description_, accessibleDescription(), bodyFont_, space);
+            textHeight_ = title_.size().height() + 6 + description_.size().height();
+        };
+        measure(available - (smallArt_ ? 90 : 136));
+        // The illustration is decorative. Reclaim its column for large type.
+        hideArt_ = textHeight_ + 20 > height;
+        if (hideArt_) measure(available - inset_);
     }
     void paintEvent(QPaintEvent*) override {
         QPainter p(this);
@@ -106,23 +116,26 @@ private:
         p.fillPath(clip, wash);
         p.save();
         p.setClipPath(clip);
-        const bool compact = width() < 355;
-        const int textInset = (compact ? 20 : 28) + qRound(4 * hover);
+        prepareText(width(), height());
+        const int textInset = inset_ + qRound(4 * hover);
         const int center = height() / 2;
-        auto heading = font();
-        heading.setWeight(QFont::DemiBold);
-        heading.setPointSizeF(compact ? 16 : 18);
-        p.setFont(heading);
+        const int top = qRound((height() - textHeight_) / 2);
+        p.setFont(headingFont_);
         p.setPen(pal.windowText().color());
-        p.drawText(QRect(textInset, center - 36, width() - 2*textInset, 39), Qt::AlignVCenter, text());
-        p.setFont(font());
+        p.drawStaticText(QPointF(textInset, top), title_);
+        p.setFont(bodyFont_);
         p.setPen(QApplication::palette().color(QPalette::PlaceholderText));
-        const auto description = localize(subtitle());
-        const int available = width() - (compact ? 24 : 32);
-        const bool wrap = p.fontMetrics().horizontalAdvance(description) > available - 108;
-        drawWrappedDescription(p, QRect(textInset, center + 6, available - (wrap ? 90 : 108), center - 8), description);
-        const qreal factor = qMin((height() - 20) / 124., compact || wrap ? .62 : .94) * (1. + .08 * hover - .1 * press);
-        p.translate(width() - (compact || wrap ? 46 : 76), center);
+        p.drawStaticText(QPointF(textInset, top + title_.size().height() + 6), description_);
+        if (!hideArt_) drawIllustration(p, accent, base, center, hover, press);
+        p.restore();
+        if (!hasFocus()) return;
+        p.setPen(QPen(accent, 2));
+        p.setBrush(Qt::NoBrush);
+        p.drawPath(clip);
+    }
+    void drawIllustration(QPainter& p, const QColor& accent, const QColor& base, int center, qreal hover, qreal press) const {
+        const qreal factor = qMin((height() - 20) / 124., smallArt_ ? .62 : .94) * (1. + .08 * hover - .1 * press);
+        p.translate(width() - (smallArt_ ? 46 : 76), center);
         p.scale(factor, factor);
         p.setPen(Qt::NoPen);
         p.setBrush(tint(accent, 34));
@@ -156,12 +169,13 @@ private:
             p.setPen(QPen(base,2.5,Qt::SolidLine,Qt::RoundCap,Qt::RoundJoin));
             p.drawPolyline(QPolygonF{{28,0},{32,4},{40,-4}});
         }
-        p.restore();
-        if (!hasFocus()) return;
-        p.setPen(QPen(accent, 2));
-        p.setBrush(Qt::NoBrush);
-        p.drawPath(clip);
     }
+    mutable QStaticText title_, description_;
+    mutable QFont headingFont_, bodyFont_;
+    mutable QSize textArea_;
+    mutable qreal textHeight_ = 0;
+    mutable int inset_ = 0;
+    mutable bool smallArt_ = false, hideArt_ = false;
     bool tasks_;
     theme::Motion hover_{this, "card_hover"};
     theme::Motion press_{this, "card_press"};

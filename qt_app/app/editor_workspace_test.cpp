@@ -36,8 +36,10 @@
 #include <QMessageBox>
 #include <QMenu>
 #include <QTimer>
+#include <QToolBar>
 #include <QThreadPool>
 #include "theme.h"
+#include "motion.h"
 #include <QListWidget>
 #include <QPushButton>
 #include <QPointer>
@@ -84,6 +86,61 @@ private slots:
         theme::applyDark(*qApp);
     }
     void init(){QSettings settings;settings.clear();settings.sync();QCOMPARE(settings.status(),QSettings::NoError);}
+    void panningHidesChromeAndRevealsOnlyRequestedEdge() {
+        app::EditorWindow host(nullptr);
+        host.resize(1180, 760);
+        host.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&host));
+        auto* editor = host.activeEditor();
+        QVERIFY(editor);
+        QPointer<canvas::CanvasView> canvas = editor->canvas();
+        auto* library = editor->library();
+        auto* properties = host.findChild<QDockWidget*>("properties_dock");
+        auto* toolbar = host.findChild<QToolBar*>("main_toolbar");
+        auto* status = host.statusBar();
+        QVERIFY(canvas && library && properties && toolbar && status);
+        host.addDockWidget(Qt::LeftDockWidgetArea, library);
+        host.addDockWidget(Qt::RightDockWidgetArea, properties);
+        library->show();
+        properties->show();
+        toolbar->show();
+        status->show();
+        QTRY_VERIFY(canvas->isVisible() && library->isVisible() && properties->isVisible() &&
+                    toolbar->isVisible() && status->isVisible());
+        QCOMPARE(canvas->revealEdges(), Qt::Edges{});
+
+        emit canvas->panStarted();
+        QVERIFY(canvas);
+        QCOMPARE(editor->canvas(), canvas.data());
+        QVERIFY(canvas->isVisible());
+        QVERIFY(!library->isVisible() && !properties->isVisible() &&
+                !toolbar->isVisible() && !status->isVisible());
+        Qt::Edges hiddenEdges = Qt::LeftEdge | Qt::RightEdge | Qt::TopEdge | Qt::BottomEdge;
+        QCOMPARE(canvas->revealEdges(), hiddenEdges);
+        const auto artifacts = qEnvironmentVariable("FFMPEGPP_RESUME_ARTIFACTS");
+        if (!artifacts.isEmpty()) {
+            QVERIFY(QDir().mkpath(artifacts));
+            QVERIFY(host.grab().save(QDir(artifacts).filePath("qt-editor-edges.png")));
+        }
+
+        for (const auto edge : {Qt::LeftEdge, Qt::TopEdge, Qt::BottomEdge, Qt::RightEdge}) {
+            QCoreApplication::processEvents();
+            const QPoint point = edge == Qt::LeftEdge ? QPoint(8, canvas->height() / 2) :
+                                 edge == Qt::TopEdge ? QPoint(canvas->width() / 2, 8) :
+                                 edge == Qt::BottomEdge ? QPoint(canvas->width() / 2, canvas->height() - 8) :
+                                 QPoint(canvas->width() - 8, canvas->height() / 2);
+            QTest::mouseClick(canvas, Qt::LeftButton, Qt::NoModifier, point);
+            hiddenEdges.setFlag(edge, false);
+            QVERIFY(canvas);
+            QCOMPARE(editor->canvas(), canvas.data());
+            QVERIFY(canvas->isVisible());
+            QCOMPARE(library->isVisible(), !hiddenEdges.testFlag(Qt::LeftEdge));
+            QCOMPARE(properties->isVisible(), !hiddenEdges.testFlag(Qt::RightEdge));
+            QCOMPARE(toolbar->isVisible(), !hiddenEdges.testFlag(Qt::TopEdge));
+            QCOMPARE(status->isVisible(), !hiddenEdges.testFlag(Qt::BottomEdge));
+            QCOMPARE(canvas->revealEdges(), hiddenEdges);
+        }
+    }
     void initialAndNewDocumentFitVisibleCanvas(){
         app::MainWindow w;
         w.editorWindow()->resize(1024, 768);
@@ -616,6 +673,7 @@ private slots:
         auto* e = w.editor();
         const auto captureEditor = [&](const QString& name) {
             QCoreApplication::processEvents();
+            for (auto* widget : editorWindow->findChildren<QWidget*>()) theme::finishReveal(widget);
             e->canvas()->fitToContent();
             return e->canvas()->isVisible() && editorWindow->grab().save(out + "/" + name);
         };

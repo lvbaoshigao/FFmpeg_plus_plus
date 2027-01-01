@@ -30,6 +30,7 @@
 #include <QMessageBox>
 #include <QPushButton>
 #include <QSettings>
+#include <QScopedValueRollback>
 #include <QSignalBlocker>
 #include <QSizePolicy>
 #include <QStackedWidget>
@@ -277,6 +278,7 @@ void EditorWindow::createActions() {
     propertiesAction_->setCheckable(true);
     propertiesAction_->setIcon(theme::icon(theme::Icon::PanelRight));
     connect(propertiesAction_, &QAction::toggled, this, [this](bool visible) {
+        restoreNavigationChrome();
         if (!activeEditor_) return;
         auto it = documentUi_.find(activeEditor_);
         if (it == documentUi_.end()) return;
@@ -292,6 +294,7 @@ void EditorWindow::createActions() {
     libraryAction_->setCheckable(true);
     libraryAction_->setIcon(theme::icon(theme::Icon::Library));
     connect(libraryAction_, &QAction::toggled, this, [this](bool visible) {
+        restoreNavigationChrome();
         if (!activeEditor_) return;
         auto it = documentUi_.find(activeEditor_);
         if (it == documentUi_.end() || !it->libraryDock) return;
@@ -307,6 +310,7 @@ void EditorWindow::createActions() {
     aiAction_->setIcon(theme::icon(theme::Icon::Assistant));
     aiAction_->setCheckable(true);
     connect(aiAction_, &QAction::toggled, this, [this](bool visible) {
+        restoreNavigationChrome();
         if (!visible) {
             aiDock_->close();
             return;
@@ -477,6 +481,10 @@ void EditorWindow::createToolbar() {
     toolbar_->setMovable(false);
     toolbar_->setIconSize(QSize(20, 20));
     toolbar_->setToolButtonStyle(Qt::ToolButtonIconOnly);
+    connect(toolbar_->toggleViewAction(), &QAction::triggered, this, [this](bool visible) {
+        restoreNavigationChrome();
+        toolbar_->setVisible(visible);
+    });
     for (auto* action : {newTabAction_, openAction_, saveAction_}) toolbar_->addAction(action);
     toolbar_->addSeparator();
     toolbar_->addAction(commandActions_.value(QStringLiteral("undo")));
@@ -539,6 +547,13 @@ void EditorWindow::registerDocument(EditorWorkspace* editor, bool pinned) {
     });
     connect(editor->canvas(), &canvas::CanvasView::viewportChanged, this, [this, editor] {
         if (activeEditor_ == editor) syncZoomValue();
+    });
+    connect(editor->canvas(), &canvas::CanvasView::panStarted, this, [this, editor] {
+        if (activeEditor_ == editor) hideNavigationChrome();
+    });
+    connect(editor->canvas(), &canvas::CanvasView::edgeRevealRequested, this,
+            [this, editor](Qt::Edge edge) {
+        if (activeEditor_ == editor) revealNavigationChrome(edge);
     });
     connect(editor, &EditorWorkspace::message, this, [this, editor](const QString& message) {
         if (activeEditor_ == editor) statusBar()->showMessage(message, 10000);
@@ -631,6 +646,7 @@ void EditorWindow::activateEditor(EditorWorkspace* editor) {
         return;
     }
 
+    restoreNavigationChrome();
     syncingDocks_ = true;
     if (activeEditor_) {
         auto oldUi = documentUi_.find(activeEditor_);
@@ -944,6 +960,63 @@ void EditorWindow::syncZoomValue() {
                                      : QString());
 }
 
+void EditorWindow::hideNavigationChrome() {
+    if (!activeEditor_) return;
+    const QScopedValueRollback<bool> guard(syncingDocks_, true);
+    const auto hide = [this](QWidget* widget, Qt::Edge edge) {
+        if (!widget || widget->isHidden()) return;
+        for (const auto& hidden : hiddenNavigationWidgets_) {
+            if (hidden.widget == widget) {
+                widget->hide();
+                return;
+            }
+        }
+        hiddenNavigationWidgets_.append({widget, edge});
+        widget->hide();
+    };
+    for (auto* toolbar : findChildren<QToolBar*>(QString(), Qt::FindDirectChildrenOnly)) {
+        if (!toolbar->isFloating() && toolBarArea(toolbar) == Qt::TopToolBarArea)
+            hide(toolbar, Qt::TopEdge);
+    }
+    hide(statusBar(), Qt::BottomEdge);
+    for (auto* dock : findChildren<QDockWidget*>(QString(), Qt::FindDirectChildrenOnly)) {
+        if (dock->isFloating()) continue;
+        const auto area = dockWidgetArea(dock);
+        if (area == Qt::LeftDockWidgetArea) hide(dock, Qt::LeftEdge);
+        else if (area == Qt::RightDockWidgetArea) hide(dock, Qt::RightEdge);
+    }
+    syncCanvasRevealEdges();
+}
+
+void EditorWindow::revealNavigationChrome(Qt::Edge edge) {
+    const QScopedValueRollback<bool> guard(syncingDocks_, true);
+    for (auto it = hiddenNavigationWidgets_.begin(); it != hiddenNavigationWidgets_.end();) {
+        if (!it->widget || it->edge == edge) {
+            if (it->widget) it->widget->show();
+            it = hiddenNavigationWidgets_.erase(it);
+        } else {
+            ++it;
+        }
+    }
+    syncCanvasRevealEdges();
+}
+
+void EditorWindow::restoreNavigationChrome() {
+    const QScopedValueRollback<bool> guard(syncingDocks_, true);
+    for (const auto& hidden : hiddenNavigationWidgets_)
+        if (hidden.widget) hidden.widget->show();
+    hiddenNavigationWidgets_.clear();
+    syncCanvasRevealEdges();
+}
+
+void EditorWindow::syncCanvasRevealEdges() {
+    if (!activeEditor_) return;
+    Qt::Edges edges;
+    for (const auto& hidden : hiddenNavigationWidgets_)
+        if (hidden.widget && hidden.widget->isHidden()) edges |= hidden.edge;
+    activeEditor_->canvas()->setRevealEdges(edges);
+}
+
 void EditorWindow::syncViewActions() {
     syncZoomValue();
     const bool hasEditor = activeEditor_;
@@ -1050,6 +1123,7 @@ void EditorWindow::validateActiveEditor() {
 }
 
 void EditorWindow::saveWindowLayout() {
+    restoreNavigationChrome();
     QSettings settings;
     settings.setValue(QStringLiteral("editor/windowGeometry"), saveGeometry());
     settings.setValue(QStringLiteral("editor/dockState"), saveState(1));

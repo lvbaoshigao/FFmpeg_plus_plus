@@ -165,22 +165,42 @@ public:
         split_ = new QSplitter(Qt::Horizontal, body); split_->setObjectName(QStringLiteral("quick_mode_splitter")); split_->setChildrenCollapsible(false); split_->setMinimumHeight(430);
         auto* sequencePane = new QWidget(split_); sequencePane->setMinimumWidth(0);
         auto* sequenceLayout = new QVBoxLayout(sequencePane); sequenceLayout->setContentsMargins(0, 0, 0, 0);
+        availableRow_ = new QWidget(sequencePane);
+        availableRow_->setObjectName("quick_mode_available_row");
+        // The sequence pane can be narrower than a normal settings field.
+        // Leave its full width to the current node name and the popup.
+        auto* choices = new QVBoxLayout(availableRow_);
+        choices->setContentsMargins(0, 0, 0, 0);
+        choices->setSpacing(4);
+        auto* availableLabel = wrapped(ui("可添加的处理步骤", "Available processing steps"), availableRow_, "quick_mode_available_label");
+        available_ = new QComboBox(availableRow_);
+        available_->setObjectName(QStringLiteral("quick_mode_available_steps"));
+        available_->setAccessibleName(availableLabel->text());
+        available_->setProperty("ffmpegpp.comboRow", true);
+        available_->setSizeAdjustPolicy(QComboBox::AdjustToContents);
+        available_->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+        available_->setMinimumWidth(80);
+        availableLabel->setBuddy(available_);
+        choices->addWidget(availableLabel);
+        choices->addWidget(available_);
+        sequenceLayout->addWidget(availableRow_);
+        add_ = new QPushButton(ui("添加处理步骤", "Add processing step"), sequencePane); add_->setObjectName(QStringLiteral("quick_mode_add")); sequenceLayout->addWidget(add_);
         list_ = new QListWidget(sequencePane); list_->setObjectName(QStringLiteral("quick_mode_steps")); list_->setProperty(general_settings::translationDataProperty, true);
         list_->setAccessibleName(ui("有序步骤；空格启用禁用，Alt 上下排序，Delete 删除", "Ordered steps; Space toggles, Alt arrows reorder, Delete removes"));
         list_->setSelectionMode(QAbstractItemView::SingleSelection); list_->setWordWrap(true); list_->setMinimumWidth(0); list_->setMinimumHeight(130); list_->installEventFilter(this);
+        list_->setResizeMode(QListView::Adjust);
+        list_->setTextElideMode(Qt::ElideNone);
+        list_->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
         sequenceLayout->addWidget(list_, 1);
         auto* stepButtons = new ButtonGrid(sequencePane); up_ = stepButtons->add(ui("上移", "Move up"), "quick_mode_up"); down_ = stepButtons->add(ui("下移", "Move down"), "quick_mode_down"); remove_ = stepButtons->add(ui("删除", "Delete"), "quick_mode_remove"); sequenceLayout->addWidget(stepButtons);
         enabled_ = new theme::WrappingCheckBox(ui("启用选中步骤", "Enable selected step"), sequencePane); enabled_->setObjectName(QStringLiteral("quick_mode_enabled")); sequenceLayout->addWidget(enabled_);
-        available_ = new QComboBox(sequencePane); available_->setObjectName(QStringLiteral("quick_mode_available_steps")); available_->setAccessibleName(ui("可添加的处理步骤", "Available processing steps"));
-        available_->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon); available_->setMinimumContentsLength(8);
-        availableRow_ = new QWidget(sequencePane);
-        availableRow_->setObjectName("quick_mode_available_row");
-        availableRow_->setLayout(theme::comboRow(available_, available_->accessibleName()));
-        sequenceLayout->addWidget(availableRow_);
-        add_ = new QPushButton(ui("添加处理步骤", "Add processing step"), sequencePane); add_->setObjectName(QStringLiteral("quick_mode_add")); sequenceLayout->addWidget(add_);
         auto* parameterPane = new QWidget(split_); parameterPane->setMinimumWidth(0);
         auto* parameterLayout = new QVBoxLayout(parameterPane); parameterLayout->setContentsMargins(0, 0, 0, 0);
-        properties_ = new widgets::PropertyPanel(parameterPane); properties_->setObjectName(QStringLiteral("quick_mode_parameters")); properties_->setMinimumWidth(0); properties_->setMinimumHeight(330); properties_->setGraph(&parameterGraph_); parameterLayout->addWidget(properties_, 1);
+        properties_ = new widgets::PropertyPanel(parameterPane);
+        properties_->setObjectName(QStringLiteral("quick_mode_parameters"));
+        properties_->setProperty("ffmpegpp.draftEditor", true);
+        properties_->setMinimumWidth(0); properties_->setMinimumHeight(330);
+        properties_->setGraph(&parameterGraph_); parameterLayout->addWidget(properties_, 1);
         raw_ = new QPushButton(ui("编辑全部参数 JSON…", "Edit complete parameters JSON…"), parameterPane); raw_->setObjectName(QStringLiteral("quick_mode_all_parameters")); parameterLayout->addWidget(raw_);
         split_->addWidget(sequencePane); split_->addWidget(parameterPane); split_->setStretchFactor(0, 2); split_->setStretchFactor(1, 3); layout->addWidget(split_, 1);
         auto* io = new ButtonGrid(body); save_ = io->add(ui("保存为模板", "Save as template"), "quick_mode_save"); reload_ = io->add(ui("重载配置", "Reload configuration"), "quick_mode_reload"); import_ = io->add(ui("导入…", "Import…"), "quick_mode_import"); export_ = io->add(ui("导出…", "Export…"), "quick_mode_export"); layout->addWidget(io);
@@ -246,18 +266,18 @@ private:
             workspace_->setProperty(pendingQuickDraftProperty, dirty ? QVariant(id) : QVariant{});
         }
     }
-    void markDirty() { message_.clear(); setDraftDirty(true); updateButtons(); }
+    void markDirty() { message_.clear(); setDraftDirty(true); }
     void installDraft(QuickSequence sequence, bool dirty) {
         draft_ = std::move(sequence); stale_ = false; stage_ = 1; message_.clear();
         if (workspace_) baseGraph_ = workspace_->commands()->graph();
         setDraftDirty(dirty);
         const QSignalBlocker nameBlock(name_), mediaBlock(media_); name_->setText(draft_->name); media_->setCurrentIndex(media_->findData(static_cast<int>(draft_->mediaType)));
-        refreshList({}); bindParameters(); updateButtons();
+        refreshList({}); bindParameters();
     }
     void loadCurrent() {
-        if (!workspace_) { draft_.reset(); message_ = ui("尚未绑定节点编辑器", "No node workspace is bound"); refreshList({}); bindParameters(); updateButtons(); return; }
+        if (!workspace_) { draft_.reset(); message_ = ui("尚未绑定节点编辑器", "No node workspace is bound"); refreshList({}); bindParameters(); return; }
         baseGraph_ = workspace_->commands()->graph(); const auto loaded = quickSequenceFromGraph(baseGraph_);
-        if (!loaded) { draft_.reset(); setDraftDirty(false); stale_ = false; message_ = loaded.errors.join('\n'); refreshList({}); bindParameters(); updateButtons(); return; }
+        if (!loaded) { draft_.reset(); setDraftDirty(false); stale_ = false; message_ = loaded.errors.join('\n'); refreshList({}); bindParameters(); return; }
         installDraft(*loaded.sequence, false);
     }
     void workspaceChanged() {
@@ -279,13 +299,46 @@ private:
             for (std::size_t index = 0; index < draft_->steps.size(); ++index) { const auto& step = draft_->steps[index]; append(step.node, QStringLiteral("%1. %2%3").arg(index + 1).arg(label(step.node), step.enabled ? QString{} : ui("（已禁用）", " (disabled)")), step.enabled); }
             append(draft_->output, ui("输出设置", "Output settings"), std::nullopt); if (!list_->currentItem()) list_->setCurrentRow(1);
         }
-        rebuilding_ = false; updateButtons();
+        rebuilding_ = false;
+        refreshAvailableSteps();
+        updateButtons();
+    }
+    void refreshAvailableSteps() {
+        const auto types = draft_ ? availableQuickNodeTypes(*draft_) : std::vector<T>{};
+        const auto previous = available_->currentData();
+        const QSignalBlocker blocker(available_);
+        // Keep the model and current item intact on selection changes and on
+        // parameter edits that leave the compatible media types unchanged.
+        int row = 0;
+        for (const auto type : types) {
+            model::PipelineNode node;
+            node.type = type;
+            const auto title = label(node);
+            if (row == available_->count()) available_->addItem(title, static_cast<int>(type));
+            else {
+                if (available_->itemData(row).toInt() != static_cast<int>(type)) available_->setItemData(row, static_cast<int>(type));
+                if (available_->itemText(row) != title) available_->setItemText(row, title);
+            }
+            ++row;
+        }
+        while (available_->count() > row) available_->removeItem(available_->count() - 1);
+        if (!types.empty()) available_->setCurrentIndex(qMax(0, available_->findData(previous)));
     }
     void bindParameters() {
-        parameterGraph_.nodes.clear(); if (draft_) { parameterGraph_.nodes.push_back(draft_->source); for (const auto& step : draft_->steps) parameterGraph_.nodes.push_back(step.node); parameterGraph_.nodes.push_back(draft_->output); }
-        properties_->setSelectedNodeIds(selectedId().isEmpty() ? QStringList{} : QStringList{selectedId()}); properties_->setSourcePath(workspace_ ? workspace_->sourcePath() : QString{});
-        if (draft_) { const auto first = std::ranges::find_if(draft_->steps, [](const auto& step) { return step.enabled; }); properties_->setSourceMediaMetadata(first != draft_->steps.end() && text(first->node.id) == selectedId() ? metadata(draft_->source) : widgets::SourceMediaMetadata{}); }
+        // The form edits one step. Keep its working copy separate from the
+        // draft, without cloning every other step on each selection change.
+        parameterGraph_.nodes.clear();
+        properties_->setSourcePath(workspace_ ? workspace_->sourcePath() : QString{});
+        const auto* node = selectedNode();
+        widgets::SourceMediaMetadata source;
+        if (node && draft_) {
+            const auto first = std::ranges::find_if(draft_->steps, [](const auto& step) { return step.enabled; });
+            if (first != draft_->steps.end() && first->node.id == node->id) source = metadata(draft_->source);
+        }
+        properties_->setSourceMediaMetadata(source);
         properties_->setDefaultOutputDirectory(loadRuntimeSettings().defaultOutputDir);
+        if (node) parameterGraph_.nodes.push_back(*node);
+        properties_->setSelectedNodeIds(node ? QStringList{text(node->id)} : QStringList{});
     }
     void moveStep(int delta) {
         if (!draft_) return; const auto id = selectedId(); const auto current = std::ranges::find_if(draft_->steps, [&](const auto& step) { return text(step.node.id) == id; }); if (current == draft_->steps.end()) return;
@@ -349,7 +402,6 @@ private:
         up_->setVisible(stage_ == 1); down_->setVisible(stage_ == 1); remove_->setVisible(stage_ == 1);
         const QSignalBlocker enabledBlock(enabled_); enabled_->setEnabled(selected != nullptr); enabled_->setChecked(selected && selected->enabled);
         const auto row = list_->currentRow(); up_->setEnabled(selected && row > 1); down_->setEnabled(selected && draft_ && row < static_cast<int>(draft_->steps.size())); remove_->setEnabled(selected != nullptr);
-        const auto previous = available_->currentData(); { const QSignalBlocker availableBlock(available_); available_->clear(); if (draft_) for (const auto type : availableQuickNodeTypes(*draft_)) { model::PipelineNode node; node.type = type; available_->addItem(label(node), static_cast<int>(type)); } const auto index = available_->findData(previous); if (index >= 0) available_->setCurrentIndex(index); }
         add_->setEnabled(hasDraft && available_->count() > 0); available_->setEnabled(add_->isEnabled()); save_->setEnabled(hasDraft && errors.isEmpty()); export_->setEnabled(save_->isEnabled()); reload_->setEnabled(QSettings().contains(QLatin1String(savedQuickSequenceKey)));
         const bool canApply = stage_ == 2 && selectedProcessingStep && usable && !stale_ && errors.isEmpty();
         const bool hasMedia = workspace_ && !workspace_->mediaId().isEmpty();
@@ -377,7 +429,7 @@ void QuickModePage::wire() {
         const auto id = item->data(Qt::UserRole).toString();
         if (auto* step = selectedStep(id)) { step->enabled = item->checkState() == Qt::Checked; markDirty(); refreshList(id); }
     });
-    connect(name_, &QLineEdit::textEdited, this, [this](const auto& name) { if (draft_) { draft_->name = name; markDirty(); } });
+    connect(name_, &QLineEdit::textEdited, this, [this](const auto& name) { if (draft_) { draft_->name = name; markDirty(); updateButtons(); } });
     connect(media_, &QComboBox::currentIndexChanged, this, [this] {
         if (!draft_ || rebuilding_) return;
         draft_->mediaType = static_cast<M>(media_->currentData().toInt()); draft_->source.params["file_media_type"] = model::mediaTypeName(draft_->mediaType);

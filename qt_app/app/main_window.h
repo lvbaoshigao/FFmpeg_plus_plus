@@ -51,6 +51,7 @@ private:
     void updateEditorHeader();
     void updateEditorZoom(double scale);
     void showReadyStatus();
+    void toggleLogPanel();
     void updateEditingMode();
     void ensureQuickModePage();
     void openConfiguredEditor();
@@ -70,6 +71,7 @@ private:
     TaskQueue* taskQueue_ = nullptr;
     QStackedWidget* editingModes_ = nullptr;
     QDockWidget* aiDock_ = nullptr;
+    QDockWidget* logDock_ = nullptr;
     QPointer<QLineEdit> settingsSearch_;
     QPointer<QLineEdit> extensionSearch_;
     QPointer<QWidget> settingsWindow_;

@@ -88,15 +88,43 @@ QString commandHelpHtml() {
 }
 
 class ResultDelegate final : public QStyledItemDelegate {
+    static constexpr int textFlags = Qt::AlignLeading | Qt::AlignVCenter | Qt::TextWordWrap | Qt::TextWrapAnywhere;
+    struct Row {
+        QString title, hint;
+        QFont small;
+        int titleHeight = 0, hintHeight = 0;
+        bool stacked = false;
+        int height() const {
+            return stacked ? titleHeight + hintHeight + 14 : qMax(40, qMax(titleHeight, hintHeight) + 16);
+        }
+    };
+    // A command and its hint share a line only when both fit in full.
+    static Row layout(const QStyleOptionViewItem& option, const QModelIndex& index, int rowWidth) {
+        const int width = qMax(1, rowWidth - 58); // icon, margins and row outline
+        Row row{index.data().toString(), index.data(Hint).toString(), option.font};
+        if (row.small.pointSizeF() > 0) row.small.setPointSizeF(qMax(9., row.small.pointSizeF() - 1));
+        const QFontMetrics hintMetrics(row.small);
+        const auto kind = index.data(KindRole).toInt();
+        row.stacked = kind == Setting || kind == Resource || row.title.contains('\n') || row.hint.contains('\n') ||
+            option.fontMetrics.horizontalAdvance(row.title) + (row.hint.isEmpty() ? 0 : hintMetrics.horizontalAdvance(row.hint) + 12) > width;
+        if (row.stacked) {
+            const QRect bounds(0, 0, width, 100000);
+            row.titleHeight = option.fontMetrics.boundingRect(bounds, textFlags, row.title).height();
+            if (!row.hint.isEmpty()) row.hintHeight = hintMetrics.boundingRect(bounds, textFlags, row.hint).height();
+        } else {
+            row.titleHeight = option.fontMetrics.height();
+            row.hintHeight = hintMetrics.height();
+        }
+        return row;
+    }
 public:
     using QStyledItemDelegate::QStyledItemDelegate;
+    static int rowHeight(const QStyleOptionViewItem& option, const QModelIndex& index, int width) {
+        return layout(option, index, width).height();
+    }
     QSize sizeHint(const QStyleOptionViewItem& option, const QModelIndex& index) const override {
-        if (index.data(KindRole).toInt() != Setting && index.data(KindRole).toInt() != Resource) return QStyledItemDelegate::sizeHint(option, index);
         const auto* list = qobject_cast<QListWidget*>(parent());
-        const int width = qMax(1, (list ? list->viewport()->width() : option.rect.width()) - 58);
-        const int titleHeight = option.fontMetrics.boundingRect(QRect(0, 0, width, 100000),
-            Qt::TextWordWrap | Qt::TextWrapAnywhere, index.data().toString()).height();
-        return {0, titleHeight + option.fontMetrics.height() + 12};
+        return {0, rowHeight(option, index, list ? list->viewport()->width() : option.rect.width())};
     }
     void paint(QPainter* p, const QStyleOptionViewItem& opt, const QModelIndex& index) const override {
         p->save();
@@ -112,33 +140,21 @@ public:
             p->drawRoundedRect(row, 13, 13);
         }
         index.data(Qt::DecorationRole).value<QIcon>().paint(p, QRect(row.left()+12, row.center().y()-8, 18, 18));
-        auto area = row.adjusted(42, 0, -14, 0);
-        const auto hint = index.data(Hint).toString();
-        auto small = opt.font;
-        small.setPointSizeF(qMax(9., small.pointSizeF()-1));
-        if (index.data(KindRole).toInt() == Setting || index.data(KindRole).toInt() == Resource) {
-            auto title = area.adjusted(0, 5, 0, -opt.fontMetrics.height() - 6);
-            p->setFont(opt.font);
-            p->setPen(selected ? opt.palette.link().color() : opt.palette.text().color());
-            p->drawText(title, Qt::AlignLeading | Qt::AlignTop | Qt::TextWordWrap | Qt::TextWrapAnywhere, index.data().toString());
-            p->setFont(small);
-            p->setPen(opt.palette.color(QPalette::PlaceholderText));
-            p->drawText(area.adjusted(0, area.height() - opt.fontMetrics.height() - 3, 0, 0),
-                        Qt::AlignLeading | Qt::AlignVCenter, p->fontMetrics().elidedText(hint, Qt::ElideMiddle, area.width()));
-            p->restore();
-            return;
+        const auto area = row.adjusted(42, 0, -14, 0);
+        const auto data = layout(opt, index, opt.rect.width());
+        QRect title = area, hint = area;
+        if (data.stacked) {
+            title.setTop(area.top() + 5);
+            title.setHeight(data.titleHeight);
+            hint.setTop(title.bottom() + 3);
+            hint.setHeight(data.hintHeight);
         }
-        p->setFont(small);
-        const int titleWidth = opt.fontMetrics.horizontalAdvance(index.data().toString());
-        const int hintWidth = qMax(0, qMin(area.width()/2, area.width() - titleWidth - 10));
-        const auto elided = p->fontMetrics().elidedText(hint, Qt::ElideLeft, hintWidth);
-        p->setPen(QApplication::palette().color(QPalette::PlaceholderText));
-        p->drawText(area, Qt::AlignRight | Qt::AlignVCenter, elided);
-        area.setRight(area.right() - p->fontMetrics().horizontalAdvance(elided) - 10);
         p->setFont(opt.font);
         p->setPen(selected ? opt.palette.link().color() : opt.palette.text().color());
-        p->drawText(area, Qt::AlignLeft | Qt::AlignVCenter,
-                    opt.fontMetrics.elidedText(index.data().toString(), Qt::ElideMiddle, area.width()));
+        p->drawText(title, data.stacked ? textFlags : int(Qt::AlignLeft | Qt::AlignVCenter), data.title);
+        p->setFont(data.small);
+        p->setPen(opt.palette.color(QPalette::PlaceholderText));
+        p->drawText(hint, data.stacked ? textFlags : int(Qt::AlignRight | Qt::AlignVCenter), data.hint);
         p->restore();
     }
 };
@@ -155,6 +171,7 @@ HomeSearch::HomeSearch(QWidget* bar) : QLineEdit(bar), results_(new QListWidget(
     results_->setObjectName("home_search_results");
     results_->setAccessibleName(QStringLiteral("搜索结果"));
     results_->setItemDelegate(new ResultDelegate(results_));
+    results_->setResizeMode(QListView::Adjust);
     results_->setMouseTracking(true);
     results_->setFocusPolicy(Qt::NoFocus);
     results_->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
@@ -169,9 +186,18 @@ void HomeSearch::positionResults() {
     auto* host = window();
     const auto start = mapTo(host, QPoint(width()/2, height()+8));
     const int w = qMin(host->width()-24, qMax(width(), 390));
-    results_->resize(w, results_->height());
-    int h = 14;
-    for (int row = 0; row < qMin(results_->count(), 7); ++row) h += results_->sizeHintForRow(row);
+    // Before the first show the viewport can still be only 98 pixels wide.
+    // Measure the intended width, including any themed frame and scrollbar.
+    results_->ensurePolished();
+    QStyleOptionViewItem option;
+    option.initFrom(results_);
+    option.font = results_->font();
+    const int rows = qMin(results_->count(), 7);
+    const int bar = results_->count() > rows ? results_->style()->pixelMetric(QStyle::PM_ScrollBarExtent, nullptr, results_) : 0;
+    const int frame = 2 * results_->frameWidth();
+    int h = frame;
+    for (int row = 0; row < rows; ++row)
+        h += ResultDelegate::rowHeight(option, results_->model()->index(row, 0), w - frame - bar);
     h = qMin(h, host->height() - start.y() - 12);
     results_->setGeometry(qBound(12, start.x() - w/2, host->width()-12-w), start.y(), w, h);
     results_->raise();
@@ -179,6 +205,7 @@ void HomeSearch::positionResults() {
 
 void HomeSearch::refresh() {
     if (!isVisible()) return;
+    if (results_->isVisible()) theme::finishReveal(results_);
     const auto raw = text().normalized(QString::NormalizationForm_KC);
     const auto input = raw.simplified();
     results_->clear();
@@ -201,12 +228,10 @@ void HomeSearch::refresh() {
         if (candidates.contains(command)) candidates = {command};
         if (candidates.size() == 1) command = candidates.first();
     }
-    const int height = qMax(40, fontMetrics().height()+16);
-    const auto add = [this,height](Kind kind, theme::Icon icon, const QString& label, const QString& hint,
+    const auto add = [this](Kind kind, theme::Icon icon, const QString& label, const QString& hint,
                                    const QString& payload = {}, const QString& filter = {}, const QString& scope = {},
                                    const QString& completion = {}) {
         auto* item = new QListWidgetItem(theme::icon(icon), label, results_);
-        if (kind != Setting && kind != Resource) item->setSizeHint({0, height});
         item->setData(KindRole, kind);
         item->setData(Hint, hint);
         item->setData(Payload, payload);
@@ -346,6 +371,7 @@ void HomeSearch::showHelp() {
 }
 
 bool HomeSearch::eventFilter(QObject* watched, QEvent* event) {
+    if (event->type() == QEvent::Resize && watched == window() && results_->isVisible()) positionResults();
     if (watched == qApp && event->type() == QEvent::DynamicPropertyChange) {
         const auto property = static_cast<QDynamicPropertyChangeEvent*>(event)->propertyName();
         if (property == general_settings::pluginsEnabledProperty || property == general_settings::languageProperty ||

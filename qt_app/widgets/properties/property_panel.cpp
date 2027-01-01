@@ -44,10 +44,11 @@ namespace {
 using J=model::Json;
 FormField annotation(const char* key,const char* label) {FormField f;f.key=key;f.label=QString::fromUtf8(label);return f;}
 
-enum class ParameterSection { appearance, media, video, audio, processing, output, advanced, plugin };
+enum class ParameterSection { identity, media, video, audio, processing, output, advanced, plugin, appearance };
 
 ParameterSection sectionFor(const FormField& field, const model::PipelineNode& node) {
-    if (field.key == "node_name" || field.key == "node_color") return ParameterSection::appearance;
+    if (field.key == "node_name") return ParameterSection::identity;
+    if (field.key == "node_color") return ParameterSection::appearance;
     if (field.key == "media_type") return ParameterSection::media;
     if (field.key.starts_with("values/")) return ParameterSection::plugin;
     if (node.type == model::PipelineStepType::output) return ParameterSection::output;
@@ -63,7 +64,8 @@ ParameterSection sectionFor(const FormField& field, const model::PipelineNode& n
 
 QString sectionLabel(ParameterSection section) {
     switch (section) {
-    case ParameterSection::appearance: return QCoreApplication::translate("PropertyPanel", "节点外观");
+    case ParameterSection::identity: return QCoreApplication::translate("PropertyPanel", "节点信息");
+    case ParameterSection::appearance: return QCoreApplication::translate("PropertyPanel", "节点属性");
     case ParameterSection::media: return QCoreApplication::translate("PropertyPanel", "媒体类型");
     case ParameterSection::video: return QCoreApplication::translate("PropertyPanel", "视频参数");
     case ParameterSection::audio: return QCoreApplication::translate("PropertyPanel", "音频参数");
@@ -159,7 +161,11 @@ void PropertyPanel::setSourceMediaMetadata(const SourceMediaMetadata& metadata) 
 void PropertyPanel::clearSourceMediaMetadata() {setSourceMediaMetadata({});}
 void PropertyPanel::setContainerNumbers(const QList<qint64>& numbers) {containerNumbers_=numbers;updateValidation();}
 void PropertyPanel::clearContainerContext() {containerNumbers_.reset();updateValidation();}
-void PropertyPanel::setDefaultOutputDirectory(const QString& path) {defaultOutputDirectory_=path;rebuild();}
+void PropertyPanel::setDefaultOutputDirectory(const QString& path) {
+    if (defaultOutputDirectory_ == path) return;
+    defaultOutputDirectory_ = path;
+    updateOutputPreview(selectedNodes());
+}
 void PropertyPanel::refresh() {rebuild();}
 void PropertyPanel::setPluginFields(const QString& id,const J& fields,bool editable,bool crop) {pluginDefinitions_[id.toStdString()]={fields,editable,crop};rebuild();}
 model::PipelineNode* PropertyPanel::findNode(const QString& id) const {
@@ -238,7 +244,7 @@ void PropertyPanel::rebuild() {
     outputPreview_.clear();const auto nodes=selectedNodes();
     hint_->setText(nodes.size() > 1 ? tr("仅显示共同属性；修改会应用到所有选中节点。") : tr("修改即时保存到当前图"));
     title_->setVisible(!nodes.empty());
-    hint_->setVisible(!nodes.empty());
+    hint_->setVisible(!nodes.empty() && !property("ffmpegpp.draftEditor").toBool());
     typeTag_->setVisible(false);
     status_->setVisible(!nodes.empty());
     if(nodes.empty()) {
@@ -276,11 +282,12 @@ void PropertyPanel::rebuild() {
     const bool crop = first.type == Type::imageCrop || first.type == Type::videoCrop ||
         (first.type == Type::mediaCrop && first.mediaKind()) || (first.type == Type::plugin &&
         plugin != pluginDefinitions_.end() && plugin->second.editable && plugin->second.crop);
+    QPushButton* cropControl = nullptr;
     if (nodes.size() == 1 && crop) {
         auto* select = new QPushButton(tr("框选区域"), body_);
         select->setObjectName("crop_select");
         select->setProperty("role", "primary");
-        form_->addRow(select);
+        cropControl = select;
         connect(select, &QPushButton::clicked, this, [this] {
             const auto current = selectedNodes();
             if (current.size() != 1) return;
@@ -324,6 +331,10 @@ void PropertyPanel::rebuild() {
         form_->addRow(heading);
     };
     for(const auto& f:fields) {
+        const auto section = sectionFor(f, *nodes.front());
+        // Keep the custom name beside the title and reserve appearance for the
+        // final region, after all processing controls and parameter previews.
+        if (section == ParameterSection::appearance) continue;
         if(!f.conditionKey.isEmpty()) {
             bool active=true;
             for(std::size_t index=0;index<nodes.size();++index) {
@@ -333,12 +344,20 @@ void PropertyPanel::rebuild() {
             }
             if(!active)continue;
         }
-        const auto section = sectionFor(f, *nodes.front());
         if (previousSection != section) {
-            addSection(sectionLabel(section));
+            if (section != ParameterSection::identity || nodes.size() > 1)
+                addSection(sectionLabel(section));
             previousSection = section;
         }
+        if (section != ParameterSection::identity && cropControl) {
+            form_->addRow(cropControl);
+            cropControl = nullptr;
+        }
         addField(nodes,f);
+    }
+    if (cropControl) {
+        addSection(sectionLabel(ParameterSection::processing));
+        form_->addRow(cropControl);
     }
     if(nodes.size()==1&&nodes.front()->type==model::PipelineStepType::start) {
         addSection(QCoreApplication::translate("PropertyPanel", "源媒体"));
@@ -355,10 +374,20 @@ void PropertyPanel::rebuild() {
     if(std::all_of(nodes.begin(),nodes.end(),[](const auto* n){return n->type==model::PipelineStepType::output;})) {
         auto* preview=new QLabel(body_);preview->setObjectName("output_path_preview");preview->setWordWrap(true);preview->setTextFormat(Qt::PlainText);preview->setTextInteractionFlags(Qt::TextSelectableByMouse);form_->addRow(QCoreApplication::translate("PropertyPanel", "预计路径（尚未生成文件）"),preview);updateOutputPreview(nodes);
     }
-    if(nodes.size()==1&&(nodes.front()->type==model::PipelineStepType::audioReverse||nodes.front()->type==model::PipelineStepType::videoReverse))form_->addRow(new QLabel(QCoreApplication::translate("PropertyPanel", "倒放整个媒体，无额外参数"),body_));
+    if(nodes.size()==1&&(nodes.front()->type==model::PipelineStepType::audioReverse||nodes.front()->type==model::PipelineStepType::videoReverse)) {
+        addSection(sectionLabel(ParameterSection::processing));
+        form_->addRow(new QLabel(QCoreApplication::translate("PropertyPanel", "倒放整个媒体，无额外参数"),body_));
+    }
     auto* contextHint=new QLabel(body_);contextHint->setObjectName("context_validation_hint");
     contextHint->setProperty("role", "muted");
     contextHint->setWordWrap(true);contextHint->setTextFormat(Qt::PlainText);form_->addRow(contextHint);
+    const auto appearance = std::find_if(fields.begin(), fields.end(), [&](const auto& field) {
+        return sectionFor(field, *nodes.front()) == ParameterSection::appearance;
+    });
+    if (appearance != fields.end()) {
+        addSection(sectionLabel(ParameterSection::appearance));
+        for (auto field = appearance; field != fields.end(); ++field) addField(nodes, *field);
+    }
     for (auto* label : body_->findChildren<QLabel*>()) {
         auto policy = label->sizePolicy();
         int row = -1;

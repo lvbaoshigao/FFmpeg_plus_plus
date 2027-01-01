@@ -27,12 +27,13 @@ using namespace ffmpegpp::theme;
 class CountedPage final : public QWidget {
 public:
     int paints = 0;
+    QColor background;
     using QWidget::QWidget;
 protected:
     void paintEvent(QPaintEvent*) override {
         ++paints;
         QPainter painter(this);
-        painter.fillRect(rect(), palette().window());
+        painter.fillRect(rect(), background.isValid() ? QBrush(background) : palette().window());
         for (int i = 0; i < 200; ++i)
             painter.drawText(16 + (i % 6) * 140, 24 + (i / 6) * 20, QStringLiteral("设置文字 Settings"));
     }
@@ -269,6 +270,78 @@ private slots:
         }
     }
 
+    void consecutiveSelectionsKeepProgressAndShowLatestFrame() {
+        apply(*qApp, Mode::gray);
+        CountedPage page;
+        page.resize(320, 240);
+        page.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&page));
+        page.background = Qt::red;
+        reveal(&page);
+        auto* motion = page.findChild<Motion*>("entrance");
+        QVERIFY(motion && page.graphicsEffect());
+        const auto progress = motion->duration() / 3;
+        motion->setCurrentTime(progress);
+        const auto first = page.grab().toImage();
+        const int paints = page.paints;
+        page.background = Qt::green;
+        page.update();
+        for (int i = 0; i < 16; ++i) reveal(&page);
+        QCOMPARE(motion->currentTime(), progress);
+        const auto latest = page.grab().toImage();
+        QVERIFY(first != latest);
+        QCOMPARE(page.paints - paints, 1);
+        QCOMPARE(page.findChildren<Motion*>("entrance").size(), 1);
+        finishReveal(&page);
+        QVERIFY(!page.graphicsEffect());
+        QCOMPARE(motion->state(), Motion::Stopped);
+    }
+    void nestedRevealsReleaseTheOuterSnapshot() {
+        apply(*qApp, Mode::gray);
+        const auto restore = qScopeGuard([] { qApp->setProperty("ffmpegppReducedMotion", false); });
+        QWidget window;
+        QWidget panel(&window);
+        window.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&window));
+        reveal(&window);
+        QVERIFY(window.graphicsEffect());
+        window.grab();
+        reveal(&panel);
+        QVERIFY(!window.graphicsEffect());
+        QVERIFY(panel.graphicsEffect());
+        qApp->setProperty("ffmpegppReducedMotion", true);
+        QVERIFY(!panel.graphicsEffect());
+        reveal(&panel);
+        QVERIFY(!panel.graphicsEffect());
+    }
+    void closedSelectorWrapsLongValuesWithoutChangingTheModel() {
+        apply(*qApp, Mode::gray);
+        QWidget window;
+        auto* layout = new QVBoxLayout(&window);
+        auto* combo = new QComboBox(&window);
+        layout->addLayout(comboRow(combo, QStringLiteral("Default mode")));
+        const auto choice = QStringLiteral("Process all selected media files in the queue");
+        combo->addItems({QString(), choice});
+        window.resize(620, 130);
+        window.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&window));
+        const auto empty = combo->grab().toImage();
+        combo->setCurrentIndex(1);
+        const auto wrapped = combo->grab().toImage();
+        QCOMPARE(wrapped.size(), empty.size());
+        QCOMPARE(combo->currentText(), choice);
+        QVERIFY(combo->height() >= combo->fontMetrics().lineSpacing() * 2);
+        // Ink must span two lines, including in a fractional scale backing store.
+        int top = wrapped.height(), bottom = -1;
+        for (int y = 0; y < wrapped.height(); ++y)
+            for (int x = 0; x < wrapped.width(); ++x)
+                if (empty.pixel(x, y) != wrapped.pixel(x, y)) {
+                    top = qMin(top, y);
+                    bottom = qMax(bottom, y);
+                }
+        QVERIFY(bottom - top > combo->fontMetrics().height() * wrapped.devicePixelRatio());
+        capture(window, "wrapped-combo-closed");
+    }
     void longChoicesWrapInsideCompactPopup() {
         apply(*qApp, Mode::gray);
         QComboBox combo;

@@ -13,23 +13,28 @@ namespace ffmpegpp::theme {
 namespace {
 constexpr auto preference = "ffmpegppReducedMotion";
 
-// Keep input and layout on the live page. Qt can reuse the cached source
-// pixmap between frames when the content hasn't changed.
+// Keep input and layout on the live page. Only the transition uses a snapshot.
 class Entrance final : public QGraphicsEffect {
 public:
     Entrance(Motion* motion, QWidget* widget, bool popup) : motion_(motion), widget_(widget), popup_(popup) {}
+    void refresh() {
+        // A second selection can arrive before the first frame has finished.
+        // Continue the current easing curve with the latest page instead of
+        // fading back to the background or rebuilding the effect each time.
+        snapshot_ = {};
+        originCaptured_ = false;
+        update();
+    }
+    void finish() { motion_->setCurrentTime(motion_->duration()); }
 private:
     void draw(QPainter* painter) override {
-        QPoint offset;
-        QPixmap source;
         // Render complex settings trees and popup delegates once per entrance.
         if (snapshot_.isNull()) snapshot_ = sourcePixmap(Qt::LogicalCoordinates, &snapshotOffset_, NoPad);
-        source = snapshot_;
-        offset = snapshotOffset_;
+        auto offset = snapshotOffset_;
         const auto remaining = 1. - motion_->valueOr(1.);
         painter->save();
-        painter->setRenderHint(QPainter::SmoothPixmapTransform);
         if (popup_) {
+            painter->setRenderHint(QPainter::SmoothPixmapTransform);
             const auto scale = 1. - .08 * remaining;
             const auto bounds = sourceBoundingRect();
             if (!originCaptured_) {
@@ -47,10 +52,10 @@ private:
             // The frameless window's backing store has alpha. An opaque child
             // can exclude this region from the parent background paint.
             painter->fillRect(sourceBoundingRect(), QApplication::palette().window());
-            offset.ry() += qRound(12 * remaining);
+            offset.ry() += qRound(8 * remaining);
+            painter->setOpacity(painter->opacity() * (1. - remaining * .46));
         }
-        if (!popup_) painter->setOpacity(painter->opacity() * (1. - remaining * .76));
-        painter->drawPixmap(offset, source);
+        painter->drawPixmap(offset, snapshot_);
         painter->restore();
     }
     Motion* motion_;
@@ -105,15 +110,19 @@ void Motion::updateState(State now, State before) {
 bool Motion::eventFilter(QObject* watched, QEvent* event) {
     const auto type = event->type();
     auto* widget = static_cast<QWidget*>(parent());
-    auto* target = qobject_cast<QWidget*>(watched);
-    const bool interaction = type == QEvent::MouseButtonPress || type == QEvent::KeyPress ||
-                             type == QEvent::Wheel || type == QEvent::InputMethod;
-    if ((watched == widget && (type == QEvent::Hide || (type == QEvent::Resize && objectName() == "entrance"))) ||
-        (interaction && objectName() == "entrance" && target &&
-         (target == widget || widget->isAncestorOf(target))) ||
+    if ((watched == widget && type == QEvent::Hide) ||
         (watched == qApp && type == QEvent::DynamicPropertyChange &&
-         static_cast<QDynamicPropertyChangeEvent*>(event)->propertyName() == preference && reduced()))
+         static_cast<QDynamicPropertyChangeEvent*>(event)->propertyName() == preference && reduced())) {
         setCurrentTime(duration());
+    } else if (watched == widget && (type == QEvent::Resize || type == QEvent::PaletteChange ||
+               type == QEvent::LanguageChange) && objectName() == "entrance") {
+        setCurrentTime(duration());
+    } else if ((type == QEvent::MouseButtonPress || type == QEvent::KeyPress ||
+                type == QEvent::Wheel || type == QEvent::InputMethod || type == QEvent::TouchBegin) &&
+               objectName() == "entrance") {
+        if (auto* target = qobject_cast<QWidget*>(watched); target &&
+            (target == widget || widget->isAncestorOf(target))) setCurrentTime(duration());
+    }
     return false;
 }
 
@@ -129,6 +138,7 @@ Sidebar::Sidebar(QWidget* parent) : QWidget(parent), contents_(new QWidget(this)
 }
 
 void Sidebar::setPanelWidth(int target, bool animate) {
+    if (resize_.state() == Motion::Running && resize_.endValue().toInt() == target) return;
     // Reveal a fully laid out row. Reflowing text at every intermediate width
     // would cause overlapping labels and a succession of different ellipses.
     contents_->setMinimumWidth(target);
@@ -152,14 +162,26 @@ void Sidebar::setPanelWidth(int target, bool animate) {
 
 void reveal(QWidget* widget) {
     if (!widget || !widget->isVisible() || Motion::reduced()) return;
+    if (auto* current = widget->graphicsEffect()) {
+        if (auto* entrance = dynamic_cast<Entrance*>(current)) entrance->refresh();
+        return;
+    }
+    // A cached router snapshot would otherwise hide a nested tab change.
+    if (!widget->isWindow()) finishReveal(widget->parentWidget());
     auto* motion = widget->findChild<Motion*>("entrance", Qt::FindDirectChildrenOnly);
-    if (widget->graphicsEffect() && (!motion || motion->state() == Motion::Stopped)) return;
     if (!motion) motion = new Motion(widget, "entrance");
     const bool popup = widget->windowType() == Qt::Popup;
     auto* effect = new Entrance(motion, widget, popup);
     widget->setGraphicsEffect(effect);
     QObject::connect(motion, &Motion::valueChanged, effect, &QGraphicsEffect::update);
     QObject::connect(motion, &Motion::finished, effect, [widget] { widget->setGraphicsEffect(nullptr); });
-    motion->play(0., 1., popup ? 160 : 210);
+    motion->play(0., 1., popup ? 160 : 170);
+}
+
+void finishReveal(QWidget* widget) {
+    for (; widget; widget = widget->parentWidget()) {
+        if (auto* entrance = dynamic_cast<Entrance*>(widget->graphicsEffect())) entrance->finish();
+        if (widget->isWindow()) break;
+    }
 }
 } // namespace ffmpegpp::theme

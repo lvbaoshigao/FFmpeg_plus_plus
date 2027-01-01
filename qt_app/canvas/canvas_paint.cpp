@@ -107,9 +107,8 @@ void CanvasView::paintEvent(QPaintEvent* event) {
     const auto dirty = QRectF(event->rect());
     if (gridVisible_) paintGrid(painter, dirty);
     const auto margin = 12 / zoom();
-    auto visible = QRectF(viewportToWorld(dirty.topLeft()), viewportToWorld(dirty.bottomRight()))
-                       .adjusted(-margin, -margin, margin, margin);
-    if (zoom() < 0.6 && nodes_.size() <= 24) visible.adjust(-220 / zoom(), -36 / zoom(), 0, 0);
+    const auto visible = QRectF(viewportToWorld(dirty.topLeft()), viewportToWorld(dirty.bottomRight()))
+                             .adjusted(-margin, -margin, margin, margin);
     for (const auto& block : blocks_) {
         const auto area = block.rect.translated(blockDelta(block));
         if (!visible.intersects(area)) continue;
@@ -172,7 +171,7 @@ void CanvasView::paintEvent(QPaintEvent* event) {
         painter.setBrush(node.color);
         painter.drawRoundedRect(QRectF(body.left() + 3, body.top() + 9, 2.5, body.height() - 18), 1.25, 1.25);
         // Dense overview graphs keep their cards and ports without tiny labels.
-        // Small graphs retain a screen-sized title below each card.
+        // Small graphs retain a screen-sized title within each card.
         if (zoom() >= 0.6) {
             painter.setPen(style::foreground);
             if (node.gate && node.gateType) {
@@ -192,12 +191,15 @@ void CanvasView::paintEvent(QPaintEvent* event) {
                 painter.setPen(node.mediaColor);
                 painter.drawStaticText(badgeCenter - QPointF(0, node.badge.size().height() / 2), node.badge);
             }
-        } else if (nodes_.size() <= 24) {
+        } else if (node.overviewTitle) {
+            const QRectF card(worldToViewport(body.topLeft()), worldToViewport(body.bottomRight()));
+            const auto& title = *node.overviewTitle;
             painter.save();
             painter.resetTransform();
-            painter.setFont(titleFont_);
-            painter.setPen(bg.text);
-            painter.drawStaticText(worldToViewport(body.bottomLeft()) + QPointF(0, 6), node.title);
+            painter.setClipRect(card.adjusted(4, 1, -2, -1));
+            painter.setFont(overviewFont_);
+            painter.setPen(style::foreground);
+            painter.drawStaticText(card.center() + QPointF(1, 0) - QPointF(title.size().width(), title.size().height()) / 2, title);
             painter.restore();
         }
         for (const auto& port : node.ports) {
@@ -234,6 +236,24 @@ void CanvasView::paintEvent(QPaintEvent* event) {
         painter.setFont(badgeFont_);
         painter.setPen(QColor(255, 192, 185));
         painter.drawStaticText(QPointF(28, 24), feedbackText_);
+    }
+    if (revealEdges_) {
+        // Keep restore handles in viewport coordinates while the graph pans.
+        // Their entire 18-pixel edge strip remains clickable.
+        auto handle = bg.text;
+        handle.setAlpha(145);
+        painter.setPen(Qt::NoPen);
+        painter.setBrush(handle);
+        const double centerX = width() / 2.0;
+        const double centerY = height() / 2.0;
+        if (revealEdges_.testFlag(Qt::TopEdge))
+            painter.drawRoundedRect(QRectF(centerX - 18, 6, 36, 4), 2, 2);
+        if (revealEdges_.testFlag(Qt::BottomEdge))
+            painter.drawRoundedRect(QRectF(centerX - 18, height() - 10, 36, 4), 2, 2);
+        if (revealEdges_.testFlag(Qt::LeftEdge))
+            painter.drawRoundedRect(QRectF(6, centerY - 18, 4, 36), 2, 2);
+        if (revealEdges_.testFlag(Qt::RightEdge))
+            painter.drawRoundedRect(QRectF(width() - 10, centerY - 18, 4, 36), 2, 2);
     }
 }
 void CanvasView::paintGateSymbol(QPainter& painter, const Node& node, QRectF area) const {

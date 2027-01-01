@@ -178,9 +178,8 @@ bool EditorWorkspace::eventFilter(QObject* watched,QEvent* event) {
                 return true;
             }
         }
+        // Non-port tooltips belong to the canvas, including long node names.
         QToolTip::hideText();
-        event->ignore();
-        return true;
     }
     if(watched==canvas_&&event->type()==QEvent::Resize&&library_)library_->setSceneCenter(canvas_->visibleWorldRect().center());
     return QWidget::eventFilter(watched,event);

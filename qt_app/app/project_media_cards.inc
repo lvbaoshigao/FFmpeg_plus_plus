@@ -69,18 +69,21 @@ QImage thumbnail(const QString& path, const QString& program, const std::shared_
 }
 
 struct Layout {
+    // Reserve the outer margins and the remove / more / play controls.
+    static constexpr int leading = 49, trailing = 92, gap = 12, padding = 6;
     QRect card, artwork, remove, configure, edit, more, play;
-    explicit Layout(const QRect& cell, bool split) {
+    explicit Layout(const QRect& cell, int firstWidth, int actionHeight) {
         card = cell.adjusted(6, 6, -6, -6);
         artwork = QRect(card.left() + 14, card.top() + 14, 56, 42);
-        remove = QRect(card.left() + 8, card.bottom() - 38, 32, 32);
-        play = QRect(card.right() - 42, remove.top(), 34, 32);
-        more = play.translated(-39, 0);
-        configure = QRect(remove.right() + 4, remove.top(), more.left() - remove.right() - 8, 32);
-        if (split) {
-            const int half = std::min(88, (configure.width() - 12) / 2);
-            configure.setWidth(half);
-            edit = configure.translated(half + 12, 0);
+        configure = QRect(cell.left() + leading, card.bottom() - 6 - actionHeight,
+                          cell.width() - leading - trailing, actionHeight);
+        const int y = configure.top() + (actionHeight - 32) / 2;
+        remove = QRect(card.left() + 8, y, 32, 32);
+        more = QRect(configure.right() + 5, y, 34, 32);
+        play = more.translated(39, 0);
+        if (firstWidth > 0) {
+            edit = configure.adjusted(firstWidth + gap, 0, 0, 0);
+            configure.setWidth(firstWidth);
         }
     }
     Hit hit(QPoint p) const {
@@ -90,6 +93,49 @@ struct Layout {
         if (more.contains(p)) return Hit::More;
         if (play.contains(p)) return Hit::Play;
         return Hit::None;
+    }
+};
+
+struct ActionLabels {
+    QString file = projectMediaText(QStringLiteral("节点文件…"));
+    QString manual = projectMediaText(QStringLiteral("手动编辑"));
+    QString confirm = projectMediaText(QStringLiteral("再次点击确认移除"));
+    QString edit = projectMediaText(QStringLiteral("编辑节点"));
+    QString apply = projectMediaText(QStringLiteral("应用节点文件…"));
+    QString selected = projectMediaText(QStringLiteral("已选择"));
+    QString select = projectMediaText(QStringLiteral("选择"));
+    static constexpr int flags = Qt::AlignLeft | Qt::AlignVCenter | Qt::TextWordWrap;
+    QFont font;
+    int firstWidth = 0, height = 32;
+
+    // Keep a uniform grid even when one card is awaiting removal confirmation.
+    int cellWidth(int available, const QFont& base) {
+        font = base;
+        if (font.pointSizeF() > 0) font.setPointSizeF(qMax(9., font.pointSizeF() - 1.5));
+        const QFontMetrics metrics(font);
+        const auto ideal = [&](const QString& label) { return metrics.horizontalAdvance(label) + 2 * Layout::padding + 2; };
+        const int first = ideal(file), second = ideal(manual);
+        // Let translations wrap instead of losing an entire column just because
+        // one locale has a slightly longer action label.
+        const int columns = qMax(1, available / qMax(286, QFontMetrics(base).height() * 14));
+        const int width = available / columns;
+        const int full = width - Layout::leading - Layout::trailing;
+        const int split = full - Layout::gap;
+        firstWidth = qMax(1, qMin(first, qMax(split / 2, split - second)));
+        const auto needed = [&](const QString& label, int space) {
+            const QRect bounds(0, 0, qMax(1, space - 2 * Layout::padding), 100000);
+            const auto words = metrics.boundingRect(bounds, flags, label);
+            return (words.width() <= bounds.width() ? words.height() :
+                metrics.boundingRect(bounds, flags | Qt::TextWrapAnywhere, label).height()) + 8;
+        };
+        height = std::max({32, needed(file, firstWidth), needed(manual, split - firstWidth),
+                           needed(confirm, full), needed(edit, full), needed(apply, full), needed(selected, full), needed(select, full)});
+        return width;
+    }
+    void draw(QPainter* painter, const QRect& box, const QString& value) const {
+        const auto area = box.adjusted(Layout::padding, 0, -Layout::padding, 0);
+        const int wrap = painter->fontMetrics().boundingRect(area, flags, value).width() > area.width() ? Qt::TextWrapAnywhere : 0;
+        painter->drawText(area, flags | wrap, value);
     }
 };
 
@@ -105,8 +151,11 @@ public:
         view_->setProperty("thumbnailCacheKiB", 0);
     }
     bool eventFilter(QObject* watched, QEvent* event) override {
-        if (watched == view_ && event->type() == QEvent::Hide) releaseFrames();
-        return QStyledItemDelegate::eventFilter(watched, event);
+        // QStyledItemDelegate treats the watched object as a cell editor and
+        // would otherwise try to commit the view itself on focus changes.
+        if (watched != view_) return QStyledItemDelegate::eventFilter(watched, event);
+        if (event->type() == QEvent::Hide) releaseFrames();
+        return false;
     }
     bool selecting = false;
     QString confirming;
@@ -114,10 +163,11 @@ public:
     QString pressedId;
     bool hasQueue = false;
     bool hasManualEditor = false;
+    ActionLabels labels;
     Layout layoutFor(const QRect& cell, const QModelIndex& index) const {
-        return Layout(cell, hasManualEditor && !selecting && confirming != index.data(idRole).toString() &&
-                      index.data(project_media::stateRole).toString() == QStringLiteral("ready") &&
-                      !index.data(configuredRole).toBool());
+        const bool split = hasManualEditor && !selecting && confirming != index.data(idRole).toString() &&
+            index.data(project_media::stateRole).toString() == QStringLiteral("ready") && !index.data(configuredRole).toBool();
+        return Layout(cell, split ? labels.firstWidth : 0, labels.height);
     }
     QSize sizeHint(const QStyleOptionViewItem&, const QModelIndex&) const override { return view_->gridSize(); }
     void paint(QPainter* p, const QStyleOptionViewItem& option, const QModelIndex& index) const override {
@@ -173,27 +223,49 @@ public:
                 fetchFrame(thumbnailKey, index.data(project_media::pathRole).toString());
             }
         }
-        QFont small = option.font;
-        if (small.pointSizeF() > 0) small.setPointSizeF(std::max(9., small.pointSizeF() - 1.5));
-        p->setFont(small);
+        p->setFont(labels.font);
         p->setPen(muted);
         const int left = image.right() + 12, right = card.right() - 14;
         const auto duration = index.data(durationRole).toString();
         const auto durationWidth = duration.isEmpty() ? 0 : p->fontMetrics().horizontalAdvance(duration) + 10;
-        const auto half = (layout.remove.top() - image.top() - 4) / 2;
-        const QRect titleRow(left, image.top() - 2, std::max(0, right - left), half);
-        const auto elide = [p](const QRect& r, const QString& value, Qt::TextElideMode mode) {
-            p->drawText(r, Qt::AlignLeft | Qt::AlignVCenter, p->fontMetrics().elidedText(value, mode, r.width()));
-        };
-        p->drawText(titleRow, Qt::AlignRight | Qt::AlignVCenter, duration);
-        if (index.data(project_media::stateRole).toString() == QStringLiteral("failed")) p->setPen(danger);
-        elide(titleRow.translated(0, half), index.data(detailsRole).toString(), Qt::ElideRight);
+        const int line = (layout.configure.top() - image.top() - 2) / 3;
+        const QRect textArea(left, image.top() - 2, qMax(0, right - left), line * 3);
+        const auto name = QFileInfo(index.data(project_media::pathRole).toString()).fileName();
         auto titleFont = option.font;
         titleFont.setWeight(QFont::DemiBold);
+        const QFontMetrics titleMetrics(titleFont);
+        const auto titleWidth = qMax(1, textArea.width() - durationWidth);
+        const bool wrap = titleMetrics.horizontalAdvance(name) > titleWidth;
+        const int titleHeight = wrap ? line * 2 : textArea.height() / 2;
+        const auto title = QRect(textArea.topLeft(), QSize(titleWidth, wrap ? line : titleHeight));
+        p->drawText(QRect(textArea.topLeft(), QSize(textArea.width(), wrap ? line : titleHeight)),
+                    Qt::AlignRight | Qt::AlignVCenter, duration);
+        if (index.data(project_media::stateRole).toString() == QStringLiteral("failed")) p->setPen(danger);
+        const auto details = textArea.adjusted(0, titleHeight, 0, 0);
+        p->drawText(details, Qt::AlignLeft | Qt::AlignVCenter,
+                    p->fontMetrics().elidedText(index.data(detailsRole).toString(), Qt::ElideRight, details.width()));
         p->setFont(titleFont);
         p->setPen(text);
-        elide(titleRow.adjusted(0, 0, -durationWidth, 0), QFileInfo(index.data(project_media::pathRole).toString()).fileName(), Qt::ElideMiddle);
-        p->setFont(small);
+        if (wrap) {
+            QTextLayout titleLayout(name, titleFont);
+            QTextOption words;
+            words.setWrapMode(QTextOption::WrapAtWordBoundaryOrAnywhere);
+            titleLayout.setTextOption(words);
+            titleLayout.beginLayout();
+            auto first = titleLayout.createLine();
+            first.setLineWidth(titleWidth);
+            titleLayout.endLayout();
+            const int split = first.textLength();
+            p->drawText(title, Qt::AlignLeft | Qt::AlignVCenter, name.left(split).trimmed());
+            // The duration occupies only the first line. Use the full second
+            // line and keep the file extension visible for very long names.
+            const auto second = QRect(textArea.left(), title.bottom() + 1, textArea.width(), line);
+            p->drawText(second, Qt::AlignLeft | Qt::AlignVCenter,
+                        titleMetrics.elidedText(name.mid(split).trimmed(), Qt::ElideMiddle, second.width()));
+        } else {
+            p->drawText(title, Qt::AlignLeft | Qt::AlignVCenter, name);
+        }
+        p->setFont(labels.font);
         if (selecting) {
             const auto box = layout.remove.adjusted(7, 7, -7, -7);
             p->setBrush(checked ? palette.highlight() : palette.base());
@@ -201,8 +273,7 @@ public:
             p->drawEllipse(box);
             if (checked) theme::primaryIcon(Check).paint(p, box.adjusted(1, 1, -1, -1));
             p->setPen(checked ? accent : muted);
-            p->drawText(layout.configure, Qt::AlignLeft | Qt::AlignVCenter,
-                        projectMediaText(checked ? QCoreApplication::translate("FppUi", "已选择") : QCoreApplication::translate("FppUi", "选择")));
+            labels.draw(p, layout.configure, checked ? labels.selected : labels.select);
         } else {
             const auto feedback = [&](const QRect& bounds, Hit action, bool primary = false) {
                 p->setPen(Qt::NoPen);
@@ -229,16 +300,14 @@ public:
             if (ready || confirm) {
                 feedback(layout.configure, Hit::Configure);
                 p->setPen(confirm ? danger : active == Hit::Configure ? accent : muted);
-                elide(layout.configure.adjusted(6, 0, -6, 0), projectMediaText(confirm ? QStringLiteral("再次点击确认移除") :
-                    configured ? QStringLiteral("编辑节点") : layout.edit.isValid() ? QStringLiteral("节点文件…") :
-                    QStringLiteral("应用节点文件…")), Qt::ElideRight);
+                labels.draw(p, layout.configure, confirm ? labels.confirm : configured ? labels.edit : layout.edit.isValid() ? labels.file : labels.apply);
                 if (layout.edit.isValid()) {
                     feedback(layout.edit, Hit::Edit);
-                    const auto center = layout.edit.topLeft() + QPoint(-6, 16);
+                    const auto center = QPoint(layout.edit.left() - Layout::gap / 2, layout.edit.center().y());
                     p->setPen(palette.color(QPalette::Mid));
                     p->drawLine(center - QPoint(0, 6), center + QPoint(0, 6));
                     p->setPen(active == Hit::Edit ? accent : muted);
-                    elide(layout.edit.adjusted(6, 0, -6, 0), projectMediaText(QStringLiteral("手动编辑")), Qt::ElideRight);
+                    labels.draw(p, layout.edit, labels.manual);
                 }
             }
         }
@@ -288,6 +357,11 @@ public:
     }
     Delegate* const cards;
     std::function<void(QString, Hit, QPoint)> onAction;
+    void retranslate() {
+        cards->labels = ActionLabels{};
+        updateCellSize();
+        viewport()->update();
+    }
 protected:
     void resizeEvent(QResizeEvent* e) override {
         QListWidget::resizeEvent(e);
@@ -377,8 +451,8 @@ private:
         const int extent = reserve ? style()->pixelMetric(QStyle::PM_ScrollBarExtent, nullptr, bar) : 0;
         // A cell exactly on the right edge wraps to the next row.
         const int width = std::max(1, std::min(viewport()->width(), maximumViewportSize().width() - extent) - 1);
-        const int columns = std::max(1, width / std::max(286, fontMetrics().height() * 14));
-        const QSize size(width / columns, std::max(118, fontMetrics().height() * 2 + 80));
+        const int cellWidth = cards->labels.cellWidth(width, font());
+        const QSize size(cellWidth, qMax(86, fontMetrics().lineSpacing() * 3 + 39) + cards->labels.height);
         if (size != gridSize()) setGridSize(size);
     }
 };

@@ -689,6 +689,41 @@ private slots:
         capture(*settings, "settings-switch-final");
     }
 
+    void captionSearchPromptsFollowWidthAndLanguage() {
+        QVERIFY(applyApplicationLanguage("en"));
+        const auto restore = qScopeGuard([] { applyApplicationLanguage("zh"); });
+        MainWindow window;
+        window.resize(760, 500);
+        window.show();
+        auto* home = window.menuBar()->findChild<QLineEdit*>("home_search");
+        QVERIFY(home);
+        QTRY_VERIFY(home->isVisible());
+        QTRY_COMPARE(home->placeholderText(), QStringLiteral("Search"));
+        QCOMPARE(home->accessibleName(), QStringLiteral("Search tasks, graphs, logs and settings"));
+        QVERIFY(home->toolTip().contains("Tab"));
+
+        window.navigateTo(3);
+        auto* settings = window.menuBar()->findChild<QLineEdit*>("settings_search");
+        QVERIFY(settings);
+        QTRY_VERIFY(settings->isVisible());
+        QTRY_COMPARE(settings->placeholderText(), QStringLiteral("Search"));
+        QCOMPARE(settings->accessibleName(), QStringLiteral("Search settings"));
+        QVERIFY(settings->toolTip().contains("keywords"));
+        QTest::qWait(250); // Capture after the settings page entrance.
+        capture(window, "settings-caption-en-760");
+        settings->setText("editor");
+        QVERIFY(applyApplicationLanguage("zh"));
+        QTRY_COMPARE(settings->placeholderText(), QStringLiteral("搜索设置…"));
+        QVERIFY(applyApplicationLanguage("en"));
+        QTRY_COMPARE(settings->placeholderText(), QStringLiteral("Search"));
+        window.resize(1180, 720);
+        QTRY_COMPARE(settings->placeholderText(), QStringLiteral("Search settings…"));
+        QCOMPARE(settings->text(), QStringLiteral("editor"));
+        window.navigateTo(7);
+        QTRY_VERIFY(home->isVisible());
+        QTRY_COMPARE(home->placeholderText(), home->accessibleName());
+    }
+
     void settingsCaptionSearchIsScopedAndStable() {
         MainWindow window;
         window.show();
@@ -2104,6 +2139,10 @@ private slots:
                 }
             }
         }
+        auto* selectedTab = browser->findChild<QToolButton*>("extensionMarket");
+        auto* selection = browser->findChild<QWidget*>("extensionSelection");
+        QVERIFY(selectedTab && selection);
+        QTRY_COMPARE(selection->geometry(), selectedTab->geometry());
         capture(*browser, "marketplace-wrapped-text");
     }
 
@@ -2653,6 +2692,15 @@ private slots:
         QVERIFY(field->isVisible());
         QVERIFY(window.menuBar()->rect().contains(field->geometry()));
         capture(window, "plugin-caption-search-760");
+        auto* skills = browser->findChild<QToolButton*>("extensionSkills");
+        auto* local = browser->findChild<QToolButton*>("extensionLocal");
+        QVERIFY(skills && local);
+        skills->click();
+        window.resize(1180, 760);
+        QTRY_COMPARE(field->placeholderText(), localize(QStringLiteral("搜索技能名称或标识符")));
+        local->click();
+        window.resize(760, 500);
+        QTRY_COMPARE(field->placeholderText(), localize(QStringLiteral("搜索插件、作者或标识符")));
         window.navigateTo(3);
         QVERIFY(field->isHidden());
         auto* settingsSearch = window.findChild<QLineEdit*>("settings_search");

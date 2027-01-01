@@ -103,11 +103,17 @@ public:
     [[nodiscard]] Qt::MouseButton selectionButton() const { return panButton_ == Qt::LeftButton ? Qt::RightButton : Qt::LeftButton; }
     void setConnectionFeedback(QString reason);
     [[nodiscard]] QString connectionFeedback() const { return feedback_; }
+    void setRevealEdges(Qt::Edges edges);
+    [[nodiscard]] Qt::Edges revealEdges() const { return revealEdges_; }
 
 signals:
     void selectionChanged(const QSet<QString>& ids);
     void selectedConnectionChanged(const QString& id);
     void viewportChanged(double scale, QPointF offset);
+    // Navigation chrome reacts to a real pan, never a stationary button press.
+    void panStarted();
+    void edgeRevealRequested(Qt::Edge edge);
+    void zoomGestureUpdated();
     void logicVisibilityChanged(bool visible);
     // Absolute final positions: one command and one undo step per gesture.
     void nodesMoveRequested(const QMap<QString, QPointF>& positions);
@@ -124,6 +130,7 @@ signals:
     void nodeDropRequested(const QByteArray& nodeMimePayload, QPointF worldPoint);
 
 protected:
+    bool event(QEvent*) override;
     void changeEvent(QEvent*) override;
     void paintEvent(QPaintEvent*) override;
     void mousePressEvent(QMouseEvent*) override;
@@ -142,7 +149,9 @@ private:
     struct Node {
         QString id;
         QRectF rect;
+        QString fullTitle;
         QStaticText title;
+        std::optional<QStaticText> overviewTitle;
         QStaticText badge;
         // User names and gate identifiers are already rendered, never translated.
         std::optional<model::PipelineStepType> titleType;
@@ -177,6 +186,7 @@ private:
     [[nodiscard]] QPointF blockDelta(const Block& block) const;
     [[nodiscard]] bool nodeVisible(const Node& node) const;
     void refreshNodeText();
+    void refreshOverviewTitles();
     void refreshHints();
     void updateBounds();
     void rebuildEdges();
@@ -206,6 +216,8 @@ private:
     Gesture gesture_ = Gesture::none;
     QPointF pressView_;
     QPointF lastView_;
+    QPointF lastGlobal_;
+    bool panStarted_ = false;
     QPointF dragDelta_;
     QPointF dragOrigin_;
     QRectF boxRect_;
@@ -219,6 +231,7 @@ private:
     QStaticText emptyHint_;
     QFont emptyTitleFont_;
     QFont titleFont_;
+    QFont overviewFont_;
     QFont badgeFont_;
     theme::Mode backgroundMode_ = theme::Mode::gray;
     GridStyle gridStyle_ = GridStyle::lines;
@@ -229,6 +242,7 @@ private:
     GateStandard gateStandard_ = GateStandard::ansi;
     Qt::MouseButton panButton_ = Qt::RightButton;
     Qt::MouseButton gestureButton_ = Qt::NoButton;
+    Qt::Edges revealEdges_;
 };
 
 } // namespace ffmpegpp::canvas

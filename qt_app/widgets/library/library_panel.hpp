@@ -13,6 +13,7 @@
 class QCheckBox;
 class QComboBox;
 class QLabel;
+class QScrollArea;
 class QLineEdit;
 class QListWidget;
 class QListWidgetItem;
@@ -153,6 +154,7 @@ private:
     QLabel* resultCount_ = nullptr;
     QLabel* emptyDescription_ = nullptr;
     QPushButton* clearSearchButton_ = nullptr;
+    QScrollArea* details_ = nullptr;
     QLabel* previewTitle_ = nullptr;
     QLabel* previewDescription_ = nullptr;
     QLabel* previewType_ = nullptr;
@@ -160,7 +162,6 @@ private:
     QComboBox* mediaTypeCombo_ = nullptr;
     QPushButton* favoriteButton_ = nullptr;
     QPushButton* createButton_ = nullptr;
-    QLabel* previewHint_ = nullptr;
 };
 
 } // namespace ffmpegpp::widgets

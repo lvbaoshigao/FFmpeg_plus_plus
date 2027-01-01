@@ -236,7 +236,7 @@ public:
         note_->setWordWrap(true);
         note_->setProperty("role", "muted");
         layout->addWidget(note_);
-        auto* actions = new QHBoxLayout;
+        auto* actions = new theme::FlowLayout;
         import_ = new QPushButton(this);
         import_->setObjectName(QStringLiteral("extensionImportSkills"));
         import_->setIcon(theme::icon(theme::Icon::Import));
@@ -247,21 +247,21 @@ public:
         remove_ = new QPushButton(this);
         remove_->setObjectName(QStringLiteral("extensionDeleteSkill"));
         for (auto* button : {import_, preview_, toggle_, remove_}) actions->addWidget(button);
-        actions->addStretch();
         layout->addLayout(actions);
         table_ = new QTableWidget(0, 3, this);
         table_->setObjectName(QStringLiteral("extensionAgentSkills"));
         table_->setSelectionBehavior(QAbstractItemView::SelectRows);
         table_->setSelectionMode(QAbstractItemView::SingleSelection);
         table_->setEditTriggers(QAbstractItemView::NoEditTriggers);
-        table_->setWordWrap(false);
+        table_->setWordWrap(true);
         table_->setShowGrid(false);
-        table_->setTextElideMode(Qt::ElideRight);
+        table_->setTextElideMode(Qt::ElideNone);
         table_->horizontalHeader()->setSectionResizeMode(0, QHeaderView::Stretch);
         table_->horizontalHeader()->setSectionResizeMode(1, QHeaderView::ResizeToContents);
         table_->horizontalHeader()->setSectionResizeMode(2, QHeaderView::ResizeToContents);
         table_->verticalHeader()->hide();
-        table_->verticalHeader()->setDefaultSectionSize(56);
+        table_->verticalHeader()->setMinimumSectionSize(56);
+        table_->verticalHeader()->setSectionResizeMode(QHeaderView::ResizeToContents);
         layout->addWidget(table_, 1);
         empty_ = new QLabel(this);
         empty_->setObjectName(QStringLiteral("extensionSkillsEmpty"));
@@ -295,7 +295,10 @@ public:
         refresh();
     }
     void filter(const QString& query) { query_ = query.trimmed(); render(); }
-    void refresh() { guard([&] { QSettings settings; skills_ = loadAgentSkills(settings); render(); }); }
+    void refresh(bool resetQuery = false) {
+        if (resetQuery) query_.clear();
+        guard([&] { QSettings settings; skills_ = loadAgentSkills(settings); render(); });
+    }
 protected:
     void changeEvent(QEvent* event) override {
         QWidget::changeEvent(event);
@@ -579,11 +582,14 @@ public:
         connect(skillsTab_, &QToolButton::clicked, this, [this] {
             updatesOnly_ = false;
             field_->clear();
-            skills_->refresh();
+            skills_->refresh(true);
             render();
             theme::reveal(pages_->currentWidget());
         });
-        connect(field_, &QLineEdit::textChanged, this, [this] { skills_->filter(field_->text()); updateResults(); });
+        connect(field_, &QLineEdit::textChanged, this, [this] {
+            if (skillsTab_->isChecked()) skills_->filter(field_->text());
+            else updateResults();
+        });
         connect(previous_, &QToolButton::clicked, this, [this] { --offset_; render(); });
         connect(next_, &QToolButton::clicked, this, [this] { ++offset_; render(); });
         connect(cancel_, &QToolButton::clicked, this, [this] {
@@ -657,10 +663,12 @@ public:
         if (!service_->busy()) syncSources();
         const bool available = sourcesValid_ && !service_->busy();
         if (sourcesValid_) for (const auto& source : prefs_.sources) {
-            const auto label = fontMetrics().elidedText(sourceName(prefs_, source), Qt::ElideMiddle, 330);
+            const auto fullName = sourceName(prefs_, source);
+            const auto width = menu->screen()->availableGeometry().width() * 3 / 4;
+            const auto label = menu->fontMetrics().elidedText(fullName, Qt::ElideMiddle, width);
             auto* item = menu->addAction(QString(label).replace('&', QStringLiteral("&&")));
             item->setProperty(general_settings::translationDataProperty, true);
-            item->setToolTip(source.key().toHtmlEscaped() + QStringLiteral("<br>") +
+            item->setToolTip(fullName.toHtmlEscaped() + QStringLiteral("<br>") + source.key().toHtmlEscaped() + QStringLiteral("<br>") +
                 marketText("右键编辑或删除", "Right-click to edit or remove"));
             item->setData(source.key());
             item->setCheckable(true);
@@ -730,11 +738,14 @@ private:
         button->setAccessibleName(value);
         if (button->property("extensionTextAction").toBool()) {
             button->setText(value);
-            button->setFixedWidth(button->fontMetrics().horizontalAdvance(value) + 48);
+            button->ensurePolished();
+            button->setMinimumWidth(button->fontMetrics().horizontalAdvance(value) + 48);
         }
     }
     static QToolButton* textTool(QWidget* parent, const char* id, Icon icon) {
         auto* button = tool(parent, id, icon);
+        button->setMaximumWidth(QWIDGETSIZE_MAX);
+        button->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
         button->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
         button->setProperty("extensionTextAction", true);
         return button;

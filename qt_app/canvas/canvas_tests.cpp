@@ -8,11 +8,13 @@
 #include <QElapsedTimer>
 #include <QDragEnterEvent>
 #include <QDropEvent>
+#include <QHelpEvent>
 #include <QMimeData>
 #include <QMouseEvent>
 #include <QPainter>
 #include <QSignalSpy>
 #include <QTest>
+#include <QToolTip>
 #include <QtMath>
 #include <QWheelEvent>
 #include <algorithm>
@@ -78,6 +80,58 @@ protected:
         CanvasView::paintEvent(event);
     }
 };
+void checkOverviewTitles() {
+    CanvasView view;
+    view.resize(500, 200);
+    view.setGridVisible(false);
+    view.setMiniMapVisible(false);
+    model::PipelineGraph graph;
+    graph.nodes.emplace_back("pad", model::PipelineStepType::videoFrameRate,
+                             model::Json{{"node_name", "Fit Video to Canvas"}}, 30, 70);
+    graph.nodes.emplace_back("volume", model::PipelineStepType::audioVolume,
+                             model::Json{{"node_name", "Video Volume <clip> and a long custom name"}}, 250, 70);
+    const auto render = [&] {
+        QImage frame(view.size(), QImage::Format_ARGB32_Premultiplied);
+        frame.fill(Qt::transparent);
+        view.render(&frame);
+        return frame;
+    };
+    const auto card = [&](const QString& id) {
+        const auto body = view.nodeRect(id).adjusted(18, 0, -18, 0);
+        return QRectF(view.worldToViewport(body.topLeft()), view.worldToViewport(body.bottomRight())).toAlignedRect();
+    };
+    view.setGraph(graph);
+    const auto bounds = view.contentBounds();
+    const auto port = view.portPosition({"pad", "data_out", true, false});
+    for (double scale : {0.52, 0.30}) {
+        view.setViewport({{10.25, 4.5}, scale});
+        const auto image = render();
+        const auto first = card("pad"), second = card("volume");
+        auto blank = graph;
+        for (auto& node : blank.nodes) node.params["node_name"] = " ";
+        view.setGraph(blank);
+        const auto baseline = render();
+        QRect firstInk, secondInk;
+        for (int y = 0; y < image.height(); ++y) {
+            for (int x = 0; x < image.width(); ++x) {
+                if (image.pixel(x, y) == baseline.pixel(x, y)) continue;
+                QVERIFY(first.contains(x, y) || second.contains(x, y));
+                (first.contains(x, y) ? firstInk : secondInk) |= QRect(x, y, 1, 1);
+            }
+        }
+        QVERIFY(!firstInk.isEmpty() && !secondInk.isEmpty());
+        if (scale == 0.52) QVERIFY(firstInk.height() > 15); // two lines at the reported zoom
+        view.setGraph(graph);
+        QCOMPARE(view.contentBounds(), bounds);
+        QCOMPARE(view.portPosition({"pad", "data_out", true, false}), port);
+        QCOMPARE(render(), image);
+    }
+    const auto point = card("volume").center();
+    QHelpEvent help(QEvent::ToolTip, point, view.mapToGlobal(point));
+    QApplication::sendEvent(&view, &help);
+    QVERIFY(QToolTip::text().contains("Video Volume &lt;clip&gt; and a long custom name"));
+    QToolTip::hideText();
+}
 }
 class CanvasTests : public QObject {
     Q_OBJECT
@@ -142,6 +196,7 @@ private slots:
         empty.setGraph(nullptr);
         empty.fitToContent();
         QVERIFY(std::isfinite(empty.zoom()));
+        checkOverviewTitles();
     }
     void physicalSelectionModifier_data() {
         QTest::addColumn<int>("qtModifier");

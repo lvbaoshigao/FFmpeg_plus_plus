@@ -1040,6 +1040,14 @@ public:
     void refreshSidebar() {
         if (setCollapsed) setCollapsed(width() < 800 || QSettings().value("ui/settingsSidebarCollapsed", false).toBool(), false);
     }
+    void scheduleSidebarRefresh() {
+        if (sidebarRefreshPending_) return;
+        sidebarRefreshPending_ = true;
+        QTimer::singleShot(0, this, [this] {
+            sidebarRefreshPending_ = false;
+            refreshSidebar();
+        });
+    }
 protected:
     bool eventFilter(QObject* watched, QEvent* event) override {
         if (event->type() == QEvent::LayoutRequest && !contentsRefreshPending_) {
@@ -1054,7 +1062,7 @@ protected:
     void changeEvent(QEvent* event) override {
         QWidget::changeEvent(event);
         if (event->type() == QEvent::FontChange || event->type() == QEvent::LanguageChange)
-            QTimer::singleShot(0, this, [this] { refreshSidebar(); });
+            scheduleSidebarRefresh();
     }
     void resizeEvent(QResizeEvent* event) override {
         QWidget::resizeEvent(event);
@@ -1062,6 +1070,7 @@ protected:
     }
 private:
     bool contentsRefreshPending_ = false;
+    bool sidebarRefreshPending_ = false;
 };
 
 class SidebarButton final : public QPushButton {
@@ -1105,7 +1114,9 @@ protected:
         icon().paint(&painter, iconRect, Qt::AlignCenter, isEnabled() ? QIcon::Normal : QIcon::Disabled);
         painter.setFont(font());
         painter.setPen(palette().color(isEnabled() ? QPalette::Active : QPalette::Disabled, QPalette::ButtonText));
-        painter.drawText(textRect, Qt::AlignLeft | Qt::AlignVCenter, fontMetrics().elidedText(text(), Qt::ElideRight, textRect.width()));
+        // Keep the item alignment, but the header has no vertical scrollbar.
+        textRect.setRight(rect().right() - 8);
+        painter.drawText(textRect, Qt::AlignLeft | Qt::AlignVCenter, text());
     }
 private:
     QListWidget* categories_ = nullptr;
@@ -1199,7 +1210,10 @@ public:
         searchHighlight_->setObjectName("settings_search_highlight");
         searchHighlight_->setAttribute(Qt::WA_TransparentForMouseEvents);
         searchHighlight_->hide();
-        connect(verticalScrollBar(), &QScrollBar::valueChanged, this, [this] { updateSearchHighlight(); });
+        connect(verticalScrollBar(), &QScrollBar::valueChanged, this, [this] {
+            theme::finishReveal(viewport());
+            updateSearchHighlight();
+        });
         search_ = new QLineEdit(body->parentWidget());
         search_->setObjectName(QStringLiteral("settings_search"));
         search_->setAccessibleName(QStringLiteral("搜索设置"));
@@ -1216,16 +1230,26 @@ public:
             section_->addItem(localize(QString::fromUtf8(item.second)), QString::fromLatin1(item.first));
         body->addWidget(section_);
         section_->hide();
-        connect(search_, &QLineEdit::textChanged, this, [this] { preferredSearchPanel_.clear(); filterSections(); });
+        connect(search_, &QLineEdit::textChanged, this, [this] {
+            sectionReveal_.stop();
+            theme::finishReveal(viewport());
+            preferredSearchPanel_.clear();
+            filterSections();
+        });
+        // Coalesce repeated keyboard navigation. Layout and capture only the
+        // final section, without delaying the selection or its live controls.
+        sectionReveal_.setSingleShot(true);
+        connect(&sectionReveal_, &QTimer::timeout, this, [this] {
+            if (!isVisible()) return;
+            body_->activate();
+            verticalScrollBar()->setValue(0);
+            theme::reveal(viewport());
+        });
         connect(section_, &QComboBox::currentIndexChanged, this, [this] {
+            if (!search_->text().trimmed().isEmpty()) return;
             filterSections();
             verticalScrollBar()->setValue(0);
-            QTimer::singleShot(0, this, [this] {
-                // Finish visibility and scrollbar layout before taking the entrance snapshot.
-                if (widget()->layout()) widget()->layout()->activate();
-                verticalScrollBar()->setValue(0);
-                theme::reveal(viewport());
-            });
+            sectionReveal_.start(0);
         });
         auto* appearance = panel(body, QStringLiteral("settings_appearance_panel"), QStringLiteral("界面"),
                                  QStringLiteral("莫奈根据启动时的系统强调色或所选颜色为窗口、菜单和面板配色。画布背景可单独设置。"));
@@ -1482,6 +1506,14 @@ private:
     void filterSections() {
         const auto query = search_->text().simplified();
         const auto selected = section_->currentData().toString();
+        // Without a query, hiding unrelated cards already collapses their
+        // layout space. Keep the original order and the nested controls intact.
+        if (query.isEmpty() && !searchActive_) {
+            for (const auto& entry : sections_)
+                entry.widget->setVisible(selected == QStringLiteral("all") || selected == entry.category);
+            return;
+        }
+        searchActive_ = !query.isEmpty();
         QList<QPair<int, QWidget*>> ranked;
         for (const auto& entry : sections_) {
             const int score = filterSettingsPanel(entry.widget, query);
@@ -1489,7 +1521,8 @@ private:
             entry.widget->setVisible(visible);
             entry.widget->setProperty("settingsSearchScore", score);
             entry.widget->setProperty("settingsSearchQuery", visible ? query : QString());
-            if (visible) ranked.append({score, entry.widget});
+            // Clearing search also restores the order of the hidden sections.
+            if (visible || !searchActive_) ranked.append({score, entry.widget});
         }
         std::stable_sort(ranked.begin(), ranked.end(), [](const auto& left, const auto& right) { return left.first > right.first; });
         // The controls precede all sections. Move only panels, preserving their
@@ -1695,6 +1728,8 @@ private:
     QVBoxLayout* body_ = nullptr;
     QLineEdit* search_ = nullptr;
     QComboBox* section_ = nullptr;
+    QTimer sectionReveal_;
+    bool searchActive_ = false;
     QLabel* empty_ = nullptr;
     QPointer<EditorWorkspace> editor_;
     QPushButton* pluginThemes_ = nullptr;
@@ -1838,8 +1873,9 @@ QWidget* createSettingsPage(EditorWorkspace* editor, QWidget* parent, TaskQueue*
         font.setWeight(QFont::DemiBold);
         const QFontMetrics metrics(font);
         int expandedWidth = qMax(224, metrics.horizontalAdvance(localize(QStringLiteral("收起侧边栏"))) + 80);
+        const int rowInset = 80 + categories->verticalScrollBar()->sizeHint().width();
         for (int row = 0; row < categories->count(); ++row)
-            expandedWidth = qMax(expandedWidth, metrics.horizontalAdvance(localize(categories->item(row)->data(Qt::UserRole + 1).toString())) + 80);
+            expandedWidth = qMax(expandedWidth, metrics.horizontalAdvance(localize(categories->item(row)->data(Qt::UserRole + 1).toString())) + rowInset);
         const int rowHeight = qMax(40, metrics.height() + 20);
         const int contentMinimum = page->widget()->minimumSizeHint().width() + page->verticalScrollBar()->sizeHint().width();
         collapsed = collapsed || wrapper->width() - expandedWidth < contentMinimum;
@@ -1859,6 +1895,7 @@ QWidget* createSettingsPage(EditorWorkspace* editor, QWidget* parent, TaskQueue*
             auto* item = categories->item(row);
             const auto text = localize(item->data(Qt::UserRole + 1).toString());
             item->setText(collapsed ? QString() : text);
+            item->setToolTip(text);
             item->setData(Qt::AccessibleTextRole, text);
             item->setSizeHint(QSize(collapsed ? 44 : expandedWidth - 52, rowHeight));
             item->setTextAlignment(collapsed ? Qt::AlignCenter : (Qt::AlignLeft | Qt::AlignVCenter));
@@ -1881,9 +1918,7 @@ QWidget* createSettingsPage(EditorWorkspace* editor, QWidget* parent, TaskQueue*
         if (wrapper->width() - sidebar->contents()->minimumWidth() < required) wrapper->setCollapsed(true, false);
     };
     page->widget()->installEventFilter(wrapper);
-    if (section) QObject::connect(section, &QComboBox::currentIndexChanged, wrapper, [wrapper] {
-        QTimer::singleShot(0, wrapper, [wrapper] { wrapper->refreshSidebar(); });
-    });
+    if (section) QObject::connect(section, &QComboBox::currentIndexChanged, wrapper, &SettingsWrapper::scheduleSidebarRefresh);
     QObject::connect(collapseButton, &QPushButton::clicked, sidebar, [sidebar, wrapper] {
         const bool next = !sidebar->property("collapsed").toBool();
         QSettings().setValue(QStringLiteral("ui/settingsSidebarCollapsed"), next);

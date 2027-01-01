@@ -7,10 +7,12 @@
 #include <QMouseEvent>
 #include <QPainter>
 #include <QPainterPathStroker>
+#include <QTextLayout>
 #include <QWheelEvent>
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <utility>
 
 namespace ffmpegpp::canvas {
 namespace {
@@ -53,6 +55,8 @@ CanvasView::CanvasView(QWidget* parent) : QWidget(parent) {
     titleFont_ = font();
     titleFont_.setPointSizeF(10.5);
     titleFont_.setWeight(QFont::DemiBold);
+    overviewFont_ = titleFont_;
+    overviewFont_.setPixelSize(12);
     badgeFont_ = font();
     badgeFont_.setPointSizeF(9);
     badgeFont_.setWeight(QFont::Medium);
@@ -115,10 +119,10 @@ void CanvasView::setGraph(const model::PipelineGraph& graph) {
             : narrow ? 150 : 200;
         node.rect = {source.x, source.y, bodyWidth + 36, node.gate ? 64.0 : 68.0};
         if (node.gate || !label.isEmpty()) {
-            const auto title = label.isEmpty() ? text(source.gateType.value_or("?")) : label;
+            node.fullTitle = gateTitle;
             auto& cache = customTitles[node.gate ? 0 : narrow ? 1 : 2];
-            auto it = cache.find(title);
-            if (it == cache.end()) it = cache.insert(title, cachedText(title, node.gate ? badgeFont_ : titleFont_, bodyWidth - 24));
+            auto it = cache.find(node.fullTitle);
+            if (it == cache.end()) it = cache.insert(node.fullTitle, cachedText(node.fullTitle.simplified(), node.gate ? badgeFont_ : titleFont_, bodyWidth - 24));
             node.title = it.value();
         } else {
             node.titleType = source.type;
@@ -231,7 +235,9 @@ void CanvasView::setViewport(Viewport viewport) {
     if (!finite(viewport.offset) || !std::isfinite(viewport.scale)) return;
     viewport.scale = std::clamp(viewport.scale, 0.3, 2.0);
     if (viewport.scale == viewport_.scale && viewport.offset == viewport_.offset) return;
+    const bool scaleChanged = viewport.scale != viewport_.scale;
     viewport_ = viewport;
+    if (scaleChanged) refreshOverviewTitles();
     emit viewportChanged(viewport_.scale, viewport_.offset);
     update();
 }
@@ -239,6 +245,11 @@ QPointF CanvasView::worldToViewport(QPointF p) const { return p * viewport_.scal
 QPointF CanvasView::viewportToWorld(QPointF p) const { return (p - viewport_.offset) / viewport_.scale; }
 QRectF CanvasView::visibleWorldRect() const { return {viewportToWorld({0, 0}), viewportToWorld({double(width()), double(height())})}; }
 void CanvasView::setZoom(double scale) { zoomAt(scale, QRectF(rect()).center()); }
+void CanvasView::setRevealEdges(Qt::Edges edges) {
+    if (revealEdges_ == edges) return;
+    revealEdges_ = edges;
+    update();
+}
 void CanvasView::zoomAt(double scale, QPointF anchor) {
     if (!std::isfinite(scale) || !finite(anchor)) return;
     scale = std::clamp(scale, 0.3, 2.0);
@@ -406,7 +417,7 @@ void CanvasView::refreshHints() {
 void CanvasView::refreshNodeText() {
     // Only the built-in text depends on the translator. Share each prepared
     // layout across the snapshot, including large graphs of repeated types.
-    QHash<model::PipelineStepType, QStaticText> titles;
+    QHash<model::PipelineStepType, std::pair<QString, QStaticText>> titles;
     QHash<const char*, QStaticText> badges;
     for (auto& node : nodes_) {
         if (node.titleType) {
@@ -414,9 +425,10 @@ void CanvasView::refreshNodeText() {
             if (title == titles.end()) {
                 const auto* descriptor = model::NodeCatalog::find(*node.titleType);
                 const auto label = descriptor ? tr(descriptor->label.c_str()) : tr("未知节点");
-                title = titles.insert(*node.titleType, cachedText(label, titleFont_, node.rect.width() - 60));
+                title = titles.insert(*node.titleType, std::make_pair(label, cachedText(label, titleFont_, node.rect.width() - 60)));
             }
-            node.title = title.value();
+            node.fullTitle = title->first;
+            node.title = title->second;
         }
         const char* key = node.gate ? "逻辑" : node.media == model::MediaType::audio ? "音频" :
                           node.media == model::MediaType::image ? "图片" : node.media == model::MediaType::video ? "视频" : "媒体";
@@ -424,6 +436,40 @@ void CanvasView::refreshNodeText() {
         // Reserve 18 units for the media glyph and gap on the narrowest card.
         if (badge == badges.end()) badge = badges.insert(key, cachedText(tr(key), badgeFont_, 108));
         node.badge = badge.value();
+    }
+    refreshOverviewTitles();
+}
+void CanvasView::refreshOverviewTitles() {
+    // Layout only on scale, document or language changes. Panning and dragging
+    // reuse the same screen-space text, including at fractional zoom.
+    if (zoom() >= 0.6 || nodes_.size() > 24) return;
+    const QFontMetricsF metrics(overviewFont_);
+    QTextOption wrapping;
+    wrapping.setWrapMode(QTextOption::WrapAtWordBoundaryOrAnywhere);
+    for (auto& node : nodes_) {
+        const auto width = std::floor((node.rect.width() - 36) * zoom()) - 10;
+        const auto height = node.rect.height() * zoom() - 2;
+        const auto text = node.fullTitle.simplified();
+        if (height < 2 * metrics.height() || metrics.horizontalAdvance(text) <= width) {
+            node.overviewTitle = cachedText(text, overviewFont_, width);
+            continue;
+        }
+        QTextLayout layout(text, overviewFont_);
+        layout.setTextOption(wrapping);
+        layout.beginLayout();
+        auto line = layout.createLine();
+        line.setLineWidth(width);
+        layout.endLayout();
+        const auto split = line.textLength();
+        const auto last = metrics.elidedText(text.mid(split).trimmed(), Qt::ElideRight, width);
+        auto& title = node.overviewTitle.emplace(text.left(split).trimmed() + QChar(QChar::LineSeparator) + last);
+        title.setTextFormat(Qt::PlainText);
+        QTextOption center(Qt::AlignHCenter);
+        center.setWrapMode(QTextOption::NoWrap);
+        title.setTextOption(center);
+        title.setTextWidth(width);
+        title.prepare(QTransform(), overviewFont_);
+        if (title.size().height() > height) node.overviewTitle = cachedText(text, overviewFont_, width);
     }
 }
 void CanvasView::changeEvent(QEvent* event) {

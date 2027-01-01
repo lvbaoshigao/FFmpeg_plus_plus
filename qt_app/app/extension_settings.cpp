@@ -1,5 +1,6 @@
 #include <QCoreApplication>
 #include "wrapping_checkbox.h"
+#include "flow_layout.h"
 #include "plugin_theme.h"
 #include "property_panel.h"
 #include "combo_row.h"
@@ -14,6 +15,7 @@
 
 #include <QApplication>
 #include <QFutureWatcher>
+#include <QPromise>
 #include <QtConcurrent/QtConcurrentRun>
 #include <QBuffer>
 #include <QCheckBox>
@@ -65,6 +67,7 @@
 #include <QElapsedTimer>
 #include <QSaveFile>
 #include <QScrollArea>
+#include <QScreen>
 #include <QStackedWidget>
 #include <QSettings>
 #include <QSignalBlocker>
@@ -1117,47 +1120,70 @@ struct ExtensionService::State {
                 const auto identity = str(descriptor["id"], 128);
                 require(!repositoryIdentities.contains(checked.key()) || repositoryIdentities[checked.key()] == identity, QStringLiteral("仓库身份发生变化，请删除并重新添加源。"));
                 if (!stage(Stage::Catalog)) return;
-                document(checked, QStringLiteral("modules.json"), [this, descriptor, checked, identity](const QByteArray& bytes) {
-                    const auto index = parse(bytes, limits.jsonBytes);
-                    fields(index, {"schema_version", "repository", "modules"});
-                    require(index["schema_version"].is_number_integer() && index["schema_version"] == 1,
-                            QStringLiteral("不支持的索引格式，schema_version 必须为 1。"));
-                    require(index["repository"] == descriptor["id"], QStringLiteral("索引的 repository 与 repo.json 中的仓库 ID 不一致。"));
-                    array(index["modules"], 10000);
-                    QSet<QString> ids;
-                    QJsonArray modules;
-                    QString firstIssue;
-                    int skipped = 0;
-                    for (const auto& value : index["modules"]) {
-                        QString id;
-                        if (value.contains("id") && value["id"].is_string()) {
-                            id = QString::fromStdString(value["id"].get<std::string>());
-                            require(!ids.contains(id), QStringLiteral("市场插件 ID 重复。"));
-                            ids.insert(id);
-                        }
-                        try {
-                            moduleChecked(value, {}); // Valid but incompatible entries remain visible.
-                            modules.append(objectQt(value));
-                        } catch (const std::exception& e) {
-                            if (++skipped == 1) firstIssue = QStringLiteral("%1 · %2").arg(
-                                id.isEmpty() ? QStringLiteral("#%1").arg(modules.size() + 1) : id.left(128), errorText(e).left(220));
-                        }
-                    }
-                    const auto gen = generation;
-                    QString warning;
-                    if (skipped) {
-                        warning = QStringLiteral("跳过 %1 个无效条目 · %2").arg(skipped).arg(firstIssue);
-                        require(!modules.isEmpty(), warning);
-                        emit owner->catalogWarning(warning);
-                        if (!active || gen != generation) return;
-                    }
-                    repositoryIdentities[checked.key()] = identity;
-                    emit owner->catalogReady(objectQt(descriptor), modules);
-                    if (active && gen == generation) finish(true, QStringLiteral("已读取 %1 个插件").arg(modules.size()) +
-                        (warning.isEmpty() ? QString{} : QStringLiteral(" · ") + warning));
+                document(checked, QStringLiteral("modules.json"), [this, descriptor = objectQt(descriptor), checked, identity](const QByteArray& bytes) {
+                    validateCatalog(checked, descriptor, identity, bytes);
                 });
             });
         });
+    }
+    void validateCatalog(const RepositorySource& checked, const QJsonObject& descriptor, const QString& identity, const QByteArray& bytes) {
+        // Large indexes can contain 10,000 entries. Keep parsing and schema
+        // validation off the event loop, including during tab animations.
+        struct Result { QJsonArray modules; QString warning; QString error; };
+        const auto gen = generation;
+        auto* watcher = new QFutureWatcher<Result>(owner);
+        QObject::connect(owner, &ExtensionService::busyChanged, watcher, [watcher](bool busy) { if (!busy) watcher->cancel(); });
+        QObject::connect(watcher, &QFutureWatcher<Result>::finished, owner, [this, watcher, gen, checked, identity, descriptor] {
+            watcher->deleteLater();
+            if (!active || gen != generation || watcher->isCanceled()) return;
+            const auto result = watcher->result();
+            if (!result.error.isEmpty()) { finish(false, QStringLiteral("modules.json · ") + result.error); return; }
+            if (!result.warning.isEmpty()) {
+                emit owner->catalogWarning(result.warning);
+                if (!active || gen != generation) return;
+            }
+            repositoryIdentities[checked.key()] = identity;
+            emit owner->catalogReady(descriptor, result.modules);
+            if (active && gen == generation) finish(true, QStringLiteral("已读取 %1 个插件").arg(result.modules.size()) +
+                (result.warning.isEmpty() ? QString{} : QStringLiteral(" · ") + result.warning));
+        });
+        watcher->setFuture(QtConcurrent::run([bytes, identity, limit = limits.jsonBytes](QPromise<Result>& promise) {
+            Result result;
+            try {
+                const auto index = parse(bytes, limit);
+                fields(index, {"schema_version", "repository", "modules"});
+                require(index["schema_version"].is_number_integer() && index["schema_version"] == 1,
+                        QStringLiteral("不支持的索引格式，schema_version 必须为 1。"));
+                require(index["repository"] == identity.toStdString(), QStringLiteral("索引的 repository 与 repo.json 中的仓库 ID 不一致。"));
+                array(index["modules"], 10000);
+                QSet<QString> ids;
+                auto& modules = result.modules;
+                QString firstIssue;
+                int skipped = 0;
+                for (const auto& value : index["modules"]) {
+                    if (promise.isCanceled()) return;
+                    QString id;
+                    if (value.contains("id") && value["id"].is_string()) {
+                        id = QString::fromStdString(value["id"].get<std::string>());
+                        require(!ids.contains(id), QStringLiteral("市场插件 ID 重复。"));
+                        ids.insert(id);
+                    }
+                    try {
+                        moduleChecked(value, {}); // Valid but incompatible entries remain visible.
+                        modules.append(objectQt(value));
+                    } catch (const std::exception& e) {
+                        if (++skipped == 1) firstIssue = QStringLiteral("%1 · %2").arg(
+                            id.isEmpty() ? QStringLiteral("#%1").arg(modules.size() + 1) : id.left(128), errorText(e).left(220));
+                    }
+                }
+                if (skipped) {
+                    result.warning = QStringLiteral("跳过 %1 个无效条目 · %2").arg(skipped).arg(firstIssue);
+                    require(!modules.isEmpty(), result.warning);
+                }
+            } catch (const Json::parse_error&) { result.error = QStringLiteral("响应不是有效的 JSON。"); }
+            catch (const std::exception& e) { result.error = errorText(e); }
+            promise.addResult(std::move(result));
+        }));
     }
     QUrl releaseUrl(const QString& suffix) const { return QUrl(QStringLiteral("https://api.github.com/repos/") + QUrl(packageSource.location).path().mid(1) + suffix); }
     void install(const RepositorySource& source, const QJsonObject& chosen) {

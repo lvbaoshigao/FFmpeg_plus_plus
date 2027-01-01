@@ -28,6 +28,7 @@
 #include <QScreen>
 #include <QStyleFactory>
 #include <QStyledItemDelegate>
+#include <QTextLayout>
 #include <QToolTip>
 #include <algorithm>
 #include <cmath>
@@ -69,6 +70,7 @@ namespace {
 constexpr int fieldInset = 12;
 constexpr int trailingIconWidth = 40;
 constexpr int fieldHeight = 40;
+constexpr int maximumFieldWidth = 264;
 constexpr int itemHeight = 32;
 constexpr auto pureBlackKey = "ui/pureBlackBackground";
 
@@ -78,7 +80,58 @@ QColor mix(const QColor& a, const QColor& b, double fraction);
 // on the committed value, independent of the temporary hover state.
 class ComboRow final : public QStyledItemDelegate {
 public:
-    explicit ComboRow(QComboBox* combo) : QStyledItemDelegate(combo), combo_(combo) {}
+    explicit ComboRow(QComboBox* combo) : QStyledItemDelegate(combo), combo_(combo) {
+        combo_->installEventFilter(this);
+    }
+
+    bool eventFilter(QObject* watched, QEvent* event) override {
+        if (watched != combo_) return QStyledItemDelegate::eventFilter(watched, event);
+        if ((event->type() != QEvent::Paint && event->type() != QEvent::ToolTip) ||
+            combo_->isEditable() || combo_->itemDelegate() != this) return false;
+        const auto text = combo_->currentText();
+        const auto icon = combo_->itemIcon(combo_->currentIndex());
+        const int iconWidth = icon.isNull() ? 0 : combo_->iconSize().width() + 4;
+        const auto metrics = combo_->fontMetrics();
+        const int width = combo_->width() - fieldInset - trailingIconWidth - iconWidth - 2;
+        if (text.isEmpty() || width <= 0 || metrics.horizontalAdvance(text) <= width) return false;
+        if (event->type() == QEvent::ToolTip) {
+            if (!combo_->toolTip().isEmpty()) return false;
+            QToolTip::showText(static_cast<QHelpEvent*>(event)->globalPos(),
+                               QStringLiteral("<span>%1</span>").arg(text.toHtmlEscaped()), combo_);
+            return true;
+        }
+        // QStyleSheetStyle can bypass the proxy's CE_ComboBoxLabel and clip
+        // the value. Paint overflowing labels on our own selectors only.
+        QStyleOptionComboBox option;
+        option.initFrom(combo_);
+        if (combo_->view()->isVisible()) option.state |= QStyle::State_On;
+        QPainter painter(combo_);
+        auto* style = combo_->style();
+        style->drawComplexControl(QStyle::CC_ComboBox, &option, &painter, combo_);
+        const auto area = [this](int left, int width) {
+            return QStyle::visualRect(combo_->layoutDirection(), combo_->rect(), QRect(left, 2, width, combo_->height() - 4));
+        };
+        if (!icon.isNull()) icon.paint(&painter, area(fieldInset, iconWidth - 4), Qt::AlignCenter,
+                                        combo_->isEnabled() ? QIcon::Normal : QIcon::Disabled);
+        const auto valueRect = area(fieldInset + iconWidth + 1, width);
+        QString display;
+        if (valueRect.height() >= metrics.lineSpacing() * 2) {
+            QTextLayout layout(text, combo_->font());
+            QTextOption wrapping;
+            wrapping.setWrapMode(QTextOption::WrapAtWordBoundaryOrAnywhere);
+            layout.setTextOption(wrapping);
+            layout.beginLayout();
+            auto first = layout.createLine();
+            first.setLineWidth(width);
+            layout.endLayout();
+            const int split = first.textLength();
+            display = text.left(split).trimmed() + QLatin1Char('\n') +
+                      metrics.elidedText(text.mid(split).trimmed(), Qt::ElideRight, width);
+        } else display = metrics.elidedText(text, Qt::ElideRight, width);
+        style->drawItemText(&painter, valueRect, Qt::AlignLeading | Qt::AlignVCenter, option.palette,
+                            combo_->isEnabled(), display, QPalette::ButtonText);
+        return true;
+    }
 
     QSize sizeHint(const QStyleOptionViewItem& option, const QModelIndex& index) const override {
         if (separator(index)) return {1, 7};
@@ -209,10 +262,10 @@ public:
     using QObject::QObject;
     bool eventFilter(QObject* watched, QEvent* event) override {
         const auto type = event->type();
-        if (auto* menu = qobject_cast<QMenu*>(watched);
-            menu && (type == QEvent::Show || (menu->isVisible() &&
-                (type == QEvent::ActionChanged || type == QEvent::ActionAdded || type == QEvent::ActionRemoved))))
-            fitMenuLabels(menu);
+        if (type == QEvent::Show || type == QEvent::ActionChanged || type == QEvent::ActionAdded || type == QEvent::ActionRemoved) {
+            if (auto* menu = qobject_cast<QMenu*>(watched); menu && (type == QEvent::Show || menu->isVisible()))
+                fitMenuLabels(menu);
+        }
         if (type == QEvent::Polish || type == QEvent::Show || type == QEvent::Paint) {
             // Restore the icon when a responsive control becomes icon-only.
             auto* button = qobject_cast<QAbstractButton*>(watched);
@@ -231,7 +284,8 @@ public:
                 }
             }
         }
-        auto* navigation = qobject_cast<QAbstractItemView*>(watched);
+        auto* navigation = type == QEvent::MouseButtonPress || type == QEvent::FocusIn || type == QEvent::KeyPress
+            ? qobject_cast<QAbstractItemView*>(watched) : nullptr;
         if (!navigation && type == QEvent::MouseButtonPress)
             navigation = qobject_cast<QAbstractItemView*>(watched->parent());
         if (navigation && navigation->property("settingsNavigation").toBool()) {
@@ -354,11 +408,17 @@ public:
         const auto* combo = qstyleoption_cast<const QStyleOptionComboBox*>(option);
         // Qt measures the longest option, including its icon, for AdjustToContents.
         int width = contents.width() + fieldInset + trailingIconWidth + 4;
+        int height = qMax(fieldHeight, contents.height() + 16);
         if (widget && widget->property("ffmpegpp.comboRow").toBool()) {
             if (combo && combo->editable) width = 248;
-            else width = qBound(168, (width + 7) / 8 * 8, 264);
+            else {
+                // Reserve a stable second line for long localized options, even
+                // when the selected value changes while the popup is open.
+                if (width > maximumFieldWidth) height = qMax(height, widget->fontMetrics().lineSpacing() * 2 + 12);
+                width = qBound(168, (width + 7) / 8 * 8, maximumFieldWidth);
+            }
         }
-        return {width, qMax(fieldHeight, contents.height() + 16)};
+        return {width, height};
     }
 
     QRect subControlRect(ComplexControl control, const QStyleOptionComplex* option,

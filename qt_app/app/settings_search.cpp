@@ -252,8 +252,8 @@ QString staticVocabulary(QWidget* widget) {
     return texts.join(' ');
 }
 int panelScore(const IndexedPanel& panel, const QString& query) {
+    if (query.trimmed().isEmpty()) return 0;
     int best = settingsSearchScore(panel.document, query);
-    if (query.trimmed().isEmpty()) return best;
     const auto terms = settingsSearchTerms(query);
     const auto& document = panel.document;
     QList<WeightedField> context{{SearchField(document.title),12,true}, {SearchField(document.alternateTitle),8,true},
@@ -268,12 +268,16 @@ int panelScore(const IndexedPanel& panel, const QString& query) {
     return best;
 }
 int filterSinglePanel(QWidget* panel, const IndexedPanel& entry, const QString& query) {
+    if (query.isEmpty()) {
+        panel->setProperty("settingsSearchTarget", {});
+        return 0;
+    }
     int best = panelScore(entry, query);
     int targetScore = -1;
     QWidget* target = nullptr;
     for (auto* field : panel->findChildren<QWidget*>()) {
         const auto text = field->property("settingsSearchStaticText").toString();
-        if (text.isEmpty() || query.isEmpty()) continue;
+        if (text.isEmpty()) continue;
         // The field must contribute a match. A panel title alone should not
         // select an arbitrary control at the bottom of a long card.
         const int score = settingsSearchScore(text, query);
@@ -340,8 +344,8 @@ QList<SettingsSearchHit> searchSettingsPanels(const QString& query) {
     const bool english = applicationLanguage() == QStringLiteral("en");
     for (const auto& panel : panels()) {
         const int score = panelScore(panel, query);
-        if (score >= 0) hits.append({panel.id, english ? panel.document.alternateTitle : panel.document.title, score,
-                                     english ? panel.document.alternateSection : panel.document.section});
+        if (score >= 0) hits.append({panel.id, english ? panel.document.alternateTitle : localize(panel.document.title), score,
+                                     english ? panel.document.alternateSection : localize(panel.document.section)});
     }
     std::stable_sort(hits.begin(), hits.end(), [](const auto& a, const auto& b) { return a.score > b.score; });
     return hits;

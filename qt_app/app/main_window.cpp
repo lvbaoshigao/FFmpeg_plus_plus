@@ -380,6 +380,20 @@ MainWindow::MainWindow(QWidget* parent, QNetworkAccessManager* marketplaceNetwor
     auto* resultLabel = new StatusResultLabel(statusBar());
     statusBar()->addPermanentWidget(resultLabel, 1);
     statusBar()->addPermanentWidget(zoomLabel_);
+    auto* logs = new QToolButton(statusBar());
+    logs->setObjectName(QStringLiteral("status_logs"));
+    logs->setProperty("retainIcon", true);
+    logs->setIcon(theme::icon(theme::Icon::Logs));
+    logs->setIconSize(QSize(16, 16));
+    logs->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+    logs->setAutoRaise(true);
+    logs->setCheckable(true);
+    logs->setFocusPolicy(Qt::TabFocus);
+    setLocalizedText(logs, QStringLiteral("日志"));
+    setLocalizedText(logs, QStringLiteral("日志"), {}, "accessibleName");
+    setLocalizedText(logs, QStringLiteral("日志"), {}, "toolTip");
+    statusBar()->addPermanentWidget(logs);
+    connect(logs, &QToolButton::clicked, this, &MainWindow::toggleLogPanel);
     statusBar()->setProperty(general_settings::translationDataProperty, true);
     connect(statusBar(), &QStatusBar::messageChanged, this, [this, resultLabel](const QString& text) {
         showingReady_ = false;
@@ -712,8 +726,9 @@ void MainWindow::createMenus() {
         }
         navigationPane_->setVisible(!home && sidebar->isChecked());
         collapseNavigationAction_->setEnabled(!navigationPane_->isHidden());
-        statusBar()->setVisible(!home && !workflow && !market);
+        statusBar()->setVisible(true);
         updateNavigationWidth();
+        if (index == 4) updateEditorLayout();
     };
     connect(router_, &QStackedWidget::currentChanged, this, refreshShell);
     connect(router_, &QStackedWidget::currentChanged, this, [this] { theme::reveal(router_); });
@@ -1093,23 +1108,26 @@ void MainWindow::updateNavigationWidth(bool animate) {
     if (width() >= 940) expandNarrowNavigation_ = false;
     compactNavigation_ = navigationCollapsed_ || (width() < 940 && !expandNarrowNavigation_);
     const bool shortWindow = height() < 680;
-    auto* layout = navigationPane_->contents()->layout();
+    const auto* contents = navigationPane_->contents();
+    auto* layout = contents->layout();
     layout->setContentsMargins(12, shortWindow ? 6 : 18, 12, shortWindow ? 6 : 12);
     layout->setSpacing(shortWindow ? 6 : 14);
-    auto* brand = findChild<QWidget*>("navigation_brand");
+    auto* brand = contents->findChild<QWidget*>("navigation_brand");
     brand->setVisible(!shortWindow);
     if (auto* row = qobject_cast<QHBoxLayout*>(brand->layout())) {
         const auto margin = (kNavigationCollapsedWidth - layout->contentsMargins().left()
-                             - layout->contentsMargins().right() - findChild<QLabel*>("brand_mark")->width()) / 2;
+                             - layout->contentsMargins().right() - brand->findChild<QLabel*>("brand_mark")->width()) / 2;
         row->setContentsMargins(compactNavigation_ ? margin : 4, 0, 0, compactNavigation_ ? 0 : 12);
     }
-    findChild<QLabel*>("brand_name")->setVisible(!compactNavigation_);
+    auto* brandName = brand->findChild<QLabel*>("brand_name");
+    auto* footer = contents->findChild<QLabel*>("navigation_footer");
+    brandName->setVisible(!compactNavigation_);
     if (auto* caption = qobject_cast<WindowBar*>(menuWidget()))
         caption->setBrandVisible(!navigationPane_->isHidden() && !compactNavigation_ && !shortWindow);
-    findChild<QLabel*>("navigation_section_label")->setVisible(!shortWindow && !compactNavigation_);
-    findChild<QFrame*>("navigation_divider")->setVisible(!shortWindow);
-    findChild<QLabel*>("navigation_footer")->setVisible(!shortWindow && !compactNavigation_);
-    auto* button = findChild<QPushButton*>("navigation_collapse_button");
+    contents->findChild<QLabel*>("navigation_section_label")->setVisible(!shortWindow && !compactNavigation_);
+    contents->findChild<QFrame*>("navigation_divider")->setVisible(!shortWindow);
+    footer->setVisible(!shortWindow && !compactNavigation_);
+    auto* button = contents->findChild<QPushButton*>("navigation_collapse_button");
     const auto title = localize(compactNavigation_ ? QStringLiteral("展开导航") : QStringLiteral("收起导航"));
     collapseNavigationAction_->setText(title);
     button->setText(compactNavigation_ ? QString() : title);
@@ -1117,6 +1135,10 @@ void MainWindow::updateNavigationWidth(bool animate) {
     button->setToolTip(title);
     int required = kNavigationExpandedWidth;
     const int outer = layout->contentsMargins().left() + layout->contentsMargins().right();
+    auto selectedFont = navigation_->font();
+    selectedFont.setWeight(QFont::DemiBold);
+    const QFontMetrics metrics(selectedFont);
+    const int rowHeight = qMax(shortWindow ? 42 : 46, metrics.height() + 20);
     for (int row = 0; row < navigation_->count(); ++row) {
         auto* item = navigation_->item(row);
         const auto text = localize(item->data(Qt::UserRole + 1).toString());
@@ -1124,20 +1146,24 @@ void MainWindow::updateNavigationWidth(bool animate) {
         item->setToolTip(text);
         item->setData(Qt::AccessibleTextRole, text);
         item->setTextAlignment(compactNavigation_ ? Qt::AlignCenter : Qt::AlignLeft | Qt::AlignVCenter);
-        item->setSizeHint(QSize(compactNavigation_ ? 44 : 140, shortWindow ? 42 : 46));
-        required = qMax(required, navigation_->fontMetrics().horizontalAdvance(text) + navigation_->iconSize().width() + 48 + outer);
+        item->setSizeHint(QSize(compactNavigation_ ? 44 : 140, rowHeight));
+        required = qMax(required, metrics.horizontalAdvance(text) + navigation_->iconSize().width() + 48 + outer);
     }
     required = qMax(required, button->sizeHint().width() + outer);
     if (!shortWindow) {
-        required = qMax(required, findChild<QLabel*>("brand_name")->sizeHint().width() + outer + 42);
-        required = qMax(required, findChild<QLabel*>("navigation_footer")->sizeHint().width() + outer);
+        required = qMax(required, brandName->sizeHint().width() + outer + 50);
+        required = qMax(required, footer->sizeHint().width() + outer);
     }
     navigationPane_->setPanelWidth(compactNavigation_ ? kNavigationCollapsedWidth : required, animate);
 }
 
 void MainWindow::resizeEvent(QResizeEvent* event) {
     QMainWindow::resizeEvent(event);
-    updateNavigationWidth();
+    // The navigation presentation depends on two breakpoints. A resize inside
+    // the same range needs no text measurement or list-model updates.
+    const auto before = event->oldSize(), after = event->size();
+    if (!before.isValid() || (before.width() < 940) != (after.width() < 940) ||
+        (before.height() < 680) != (after.height() < 680)) updateNavigationWidth();
 }
 
 void MainWindow::enqueueEditorGraph(EditorWorkspace* workspace) {
@@ -1270,6 +1296,37 @@ void MainWindow::showReadyStatus() {
     showingReady_ = true;
 }
 
+void MainWindow::toggleLogPanel() {
+    if (logDock_ && !logDock_->isHidden()) {
+        logDock_->hide();
+        return;
+    }
+    if (!logDock_) {
+        logDock_ = new QDockWidget(this);
+        logDock_->setObjectName(QStringLiteral("log_dock"));
+        setLocalizedText(logDock_, QStringLiteral("日志"), {}, "windowTitle");
+        logDock_->setAllowedAreas(Qt::LeftDockWidgetArea);
+        logDock_->setFeatures(QDockWidget::DockWidgetClosable);
+        auto* scroll = new QScrollArea(logDock_);
+        scroll->setWidgetResizable(true);
+        scroll->setFrameShape(QFrame::NoFrame);
+        scroll->setMinimumWidth(280);
+        scroll->setWidget(createLogPage(editor_, scroll, [this] {
+            openSettingsWindow(QStringLiteral("maintenance"));
+        }));
+        logDock_->setWidget(scroll);
+        addDockWidget(Qt::LeftDockWidgetArea, logDock_);
+        auto* button = findChild<QToolButton*>(QStringLiteral("status_logs"));
+        connect(logDock_, &QDockWidget::visibilityChanged, button, &QToolButton::setChecked);
+        translateWidgetTree(logDock_);
+        resizeDocks({logDock_}, {qMin(520, width() / 2)}, Qt::Horizontal);
+    }
+    logDock_->show();
+    logDock_->raise();
+    if (auto* search = logDock_->findChild<QLineEdit*>(QStringLiteral("log_search")))
+        search->setFocus(Qt::OtherFocusReason);
+}
+
 void MainWindow::changeEvent(QEvent* event) {
     QMainWindow::changeEvent(event);
     if (event->type() == QEvent::LanguageChange && showingReady_) showReadyStatus();
@@ -1370,7 +1427,7 @@ bool MainWindow::eventFilter(QObject* watched, QEvent* event) {
         // The workspace fits its initial graph in its own show event.
         followCanvasFit_ = true;
     }
-    if (event->type() == QEvent::Resize && watched == router_) updateEditorLayout();
+    if (event->type() == QEvent::Resize && watched == router_ && router_->currentIndex() == 4) updateEditorLayout();
     if (event->type() == QEvent::Resize && followCanvasFit_ && watched == editor_->canvas()) {
         editor_->canvas()->fitToContent();
         followCanvasFit_ = true;
