@@ -6,8 +6,8 @@ The root LICENSE covers the original FFmpeg++ work. It follows the [MITNC v1.1 t
 
 ## Interface and icons
 
-- The Qt interface combines custom QPainter symbols with a subset of Tabler outline icons. The application icon is a separate resource. The SDK uses compatible icon keys. A plugin's images retain the terms set by its authors.
-- [Tabler Icons](https://github.com/tabler/tabler-icons/tree/85e870dbe8680c2d6deefd062122d30ef1544a41), Copyright (c) 2020-2026 Paweł Kuna, is distributed under the MIT license. The SVGs, including the seven logic gate symbols reused by the canvas and node library, in `qt_app/theme/tabler/outline/` come from the Flutter UI at the linked upstream revision. The original notice in `qt_app/theme/tabler/LICENSE` is embedded in the Qt resources and installed as `tabler-icons-MIT.txt` in the licenses directory.
+- The Qt interface uses bundled Tabler SVGs for action, navigation, media type, status and notification icons. The application icon is a separate resource. The SDK uses compatible icon keys. A plugin's images retain the terms set by its authors.
+- [Tabler Icons](https://github.com/tabler/tabler-icons/tree/85e870dbe8680c2d6deefd062122d30ef1544a41), Copyright (c) 2020-2026 Paweł Kuna, is distributed under the MIT license. The SVGs, including the seven logic gate symbols reused by the canvas and node library, in `qt_app/theme/tabler/outline/` come from the Flutter UI at the linked upstream revision. Additional editor glyphs are converted from the Android branch’s bundled Tabler v3.36.0 drawables; their source links remain in the SVG headers. The original notice in `qt_app/theme/tabler/LICENSE` is embedded in the Qt resources and installed as `tabler-icons-MIT.txt` in the licenses directory.
 - Qt and its platform plugins retain their own licenses. Check the modules and packaging terms for the particular Qt distribution used.
 - The installer keeps the project license, these notices and the backend notices in `licenses/` on Windows and Linux and in `FFmpeg++.app/Contents/Resources/licenses/` on macOS.
 

@@ -6,12 +6,10 @@
 #include <QFile>
 #include <QIconEngine>
 #include <QPainter>
-#include <QPainterPath>
 #include <QPalette>
 #include <QPixmap>
 #include <QResource>
 #include <QSvgRenderer>
-#include <initializer_list>
 #include <mutex>
 
 static void initializeFfmpegppThemeAppIconResource() {
@@ -34,7 +32,88 @@ void paintTabler(QPainter* painter, Icon symbol, const char* name, const char* v
         renderer = new QSvgRenderer(file.readAll().replace("currentColor", color.name().toLatin1()));
         renderers.insert(key, renderer);
     }
+    painter->save();
+    painter->setOpacity(painter->opacity() * color.alphaF());
     renderer->render(painter, QRectF(0, 0, 24, 24));
+    painter->restore();
+}
+
+// Every application glyph comes from the bundled MIT Tabler sources.
+void paintSymbol(QPainter* painter, Icon symbol) {
+    const char* name = nullptr;
+    switch (symbol) {
+    case Icon::Menu: name = "list-details"; break;
+    case Icon::Projects: name = "layout-grid"; break;
+    case Icon::Queue: name = "playlist"; break;
+    case Icon::Library: name = "cards"; break;
+    case Icon::Settings: name = "settings"; break;
+    case Icon::Plugin: name = "puzzle"; break;
+    case Icon::NewFile: name = "folder-plus"; break;
+    case Icon::Open: name = "folder-open"; break;
+    case Icon::Save: name = "device-floppy"; break;
+    case Icon::Undo: name = "arrow-back-up"; break;
+    case Icon::Redo: name = "arrow-forward-up"; break;
+    case Icon::Import: name = "file-import"; break;
+    case Icon::Export: name = "file-export"; break;
+    case Icon::Search: name = "search"; break;
+    case Icon::Plus: name = "plus"; break;
+    case Icon::Minus: name = "minus"; break;
+    case Icon::Fit: name = "maximize"; break;
+    case Icon::Grid: name = "grid-dots"; break;
+    case Icon::Info: name = "info-circle"; break;
+    case Icon::Check: name = "check"; break;
+    case Icon::Video: name = "video"; break;
+    case Icon::Audio: name = "music"; break;
+    case Icon::Image: name = "photo"; break;
+    case Icon::Node: name = "sitemap"; break;
+    case Icon::Link: name = "link"; break;
+    case Icon::ChevronLeft: name = "chevron-left"; break;
+    case Icon::ChevronRight: name = "chevron-right"; break;
+    case Icon::External: name = "external-link"; break;
+    case Icon::Clock: name = "clock"; break;
+    case Icon::Copy: name = "copy"; break;
+    case Icon::Trash: name = "trash"; break;
+    case Icon::Close: name = "x"; break;
+    case Icon::Warning: name = "alert-triangle"; break;
+    case Icon::Sliders: name = "adjustments-horizontal"; break;
+    case Icon::PanelLeft: name = "layout-sidebar"; break;
+    case Icon::PanelRight: name = "layout-sidebar"; break;
+    case Icon::Play: name = "player-play"; break;
+    case Icon::Stop: name = "player-stop"; break;
+    case Icon::Minimize: name = "minus"; break;
+    case Icon::Maximize: name = "maximize"; break;
+    case Icon::Restore: name = "layers-intersect"; break;
+    case Icon::WindowClose: name = "x"; break;
+    case Icon::Pause: name = "player-pause"; break;
+    case Icon::More: name = "dots"; break;
+    case Icon::Upload: name = "upload"; break;
+    case Icon::Refresh: name = "refresh"; break;
+    case Icon::Market: name = "building-store"; break;
+    case Icon::Select: name = "select-all"; break;
+    case Icon::Keyboard: name = "keyboard"; break;
+    case Icon::Assistant: name = "robot"; break;
+    case Icon::Storage: name = "database"; break;
+    case Icon::Updates: name = "cloud-download"; break;
+    case Icon::Logs: name = "file-text"; break;
+    case Icon::Exit: name = "power"; break;
+    case Icon::Star: name = "star"; break;
+    case Icon::StarFilled: name = "star"; break;
+    case Icon::LogicAnd: name = "logic-and"; break;
+    case Icon::LogicOr: name = "logic-or"; break;
+    case Icon::LogicNot: name = "logic-not"; break;
+    case Icon::LogicNand: name = "logic-nand"; break;
+    case Icon::LogicNor: name = "logic-nor"; break;
+    case Icon::LogicXor: name = "logic-xor"; break;
+    case Icon::LogicXnor: name = "logic-xnor"; break;
+    }
+    if (!name) return;
+    painter->save();
+    if (symbol == Icon::PanelRight) {
+        painter->translate(24, 0);
+        painter->scale(-1, 1);
+    }
+    paintTabler(painter, symbol, name, symbol == Icon::StarFilled ? "filled" : "outline");
+    painter->restore();
 }
 
 class OutlineIconEngine final : public QIconEngine {
@@ -52,86 +131,9 @@ public:
         const auto role = primary_ && mode != QIcon::Disabled ? QPalette::HighlightedText : QPalette::WindowText;
         painter->setPen(QPen(palette.color(group, role), 1.7, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
         painter->setBrush(Qt::NoBrush);
-        const auto line = [painter](qreal x1, qreal y1, qreal x2, qreal y2) { painter->drawLine(QPointF(x1,y1), QPointF(x2,y2)); };
-        const auto path = [painter](std::initializer_list<QPointF> points) {
-            QPainterPath shape; bool first = true;
-            for (const auto point : points) { if (first) { shape.moveTo(point); first = false; } else shape.lineTo(point); }
-            painter->drawPath(shape);
-        };
-        const auto box = [painter](qreal x,qreal y,qreal w,qreal h,qreal r=2) { painter->drawRoundedRect(QRectF(x,y,w,h),r,r); };
-        switch (symbol_) {
-        case Icon::Menu: paintTabler(painter, symbol_, "list-details"); break;
-        case Icon::Projects: paintTabler(painter, symbol_, "layout-grid"); break;
-        case Icon::Queue: paintTabler(painter, symbol_, "playlist"); break;
-        case Icon::Library: paintTabler(painter, symbol_, "cards"); break;
-        case Icon::Settings: paintTabler(painter, symbol_, "settings"); break;
-        case Icon::Plugin: paintTabler(painter, symbol_, "puzzle"); break;
-        case Icon::Open: paintTabler(painter, symbol_, "folder-open"); break;
-        case Icon::Search: paintTabler(painter, symbol_, "search"); break;
-        case Icon::Sliders: paintTabler(painter, symbol_, "adjustments-horizontal"); break;
-        case Icon::Keyboard: paintTabler(painter, symbol_, "keyboard"); break;
-        case Icon::Node: paintTabler(painter, symbol_, "sitemap"); break;
-        case Icon::PanelLeft: paintTabler(painter, symbol_, "layout-sidebar"); break;
-        case Icon::Assistant: paintTabler(painter, symbol_, "robot"); break;
-        case Icon::Storage: paintTabler(painter, symbol_, "database"); break;
-        case Icon::Updates: paintTabler(painter, symbol_, "cloud-download"); break;
-        case Icon::Logs: box(5,3,14,18); line(8,8,16,8); line(8,12,16,12); line(8,16,13,16); break;
-        case Icon::Exit: paintTabler(painter, symbol_, "power"); break;
-        case Icon::Star: paintTabler(painter, symbol_, "star"); break;
-        case Icon::StarFilled: paintTabler(painter, symbol_, "star", "filled"); break;
-        case Icon::LogicAnd: paintTabler(painter, symbol_, "logic-and"); break;
-        case Icon::LogicOr: paintTabler(painter, symbol_, "logic-or"); break;
-        case Icon::LogicNot: paintTabler(painter, symbol_, "logic-not"); break;
-        case Icon::LogicNand: paintTabler(painter, symbol_, "logic-nand"); break;
-        case Icon::LogicNor: paintTabler(painter, symbol_, "logic-nor"); break;
-        case Icon::LogicXor: paintTabler(painter, symbol_, "logic-xor"); break;
-        case Icon::LogicXnor: paintTabler(painter, symbol_, "logic-xnor"); break;
-
-        case Icon::Import: paintTabler(painter, symbol_, "file-import"); break;
-        case Icon::Export: paintTabler(painter, symbol_, "file-export"); break;
-        case Icon::Market: paintTabler(painter, symbol_, "building-store"); break;
-        case Icon::NewFile: path({{14,3},{5,3},{5,21},{19,21},{19,8},{14,3},{14,8},{19,8}}); line(9,14,15,14); line(12,11,12,17); break;
-        case Icon::Save: path({{4,3},{17,3},{21,7},{21,21},{3,21},{3,3},{4,3}}); box(7,3,9,6,0); box(7,14,10,7,1); break;
-        case Icon::Undo: path({{8,4},{3,9},{8,14}}); path({{3,9},{14,9}}); painter->drawArc(QRectF(8,9,12,12),90*16,-200*16); break;
-        case Icon::Redo: path({{16,4},{21,9},{16,14}}); line(21,9,10,9); painter->drawArc(QRectF(4,9,12,12),90*16,200*16); break;
-        case Icon::Plus: line(5,12,19,12); line(12,5,12,19); break;
-        case Icon::Play: path({{6,4},{20,12},{6,20},{6,4}}); break;
-        case Icon::Stop: box(5,5,14,14,2); break;
-        case Icon::Pause: line(8,5,8,19); line(16,5,16,19); break;
-        case Icon::More:
-            painter->setBrush(painter->pen().color()); painter->setPen(Qt::NoPen);
-            for (const int x : {5,12,19}) painter->drawEllipse(QPointF(x,12),1.55,1.55);
-            break;
-        case Icon::Upload: path({{4,15},{4,20},{20,20},{20,15}}); line(12,15,12,3); path({{6,9},{12,3},{18,9}}); break;
-        case Icon::Refresh:
-            painter->drawArc(QRectF(4,4,16,16), 35*16, 275*16);
-            path({{19,3},{19,8},{14,8}}); break;
-        case Icon::Select: box(3,3,18,18,5); path({{7,12},{10,15},{17,8}}); break;
-        case Icon::Minus: line(5,12,19,12); break;
-        case Icon::Fit: path({{3,8},{3,3},{8,3}}); path({{16,3},{21,3},{21,8}}); path({{21,16},{21,21},{16,21}}); path({{8,21},{3,21},{3,16}}); box(8,8,8,8,1); break;
-        case Icon::Grid: box(3,3,18,18); line(9,3,9,21); line(15,3,15,21); line(3,9,21,9); line(3,15,21,15); break;
-        case Icon::Info: painter->drawEllipse(QPointF(12,12),9,9); line(12,11,12,17); painter->drawPoint(QPointF(12,7)); break;
-        case Icon::Check: path({{4,12},{9,17},{20,6}}); break;
-        case Icon::Video: box(3,5,13,14); path({{16,10},{21,7},{21,17},{16,14}}); break;
-        case Icon::Audio: path({{9,17},{9,5},{20,3},{20,15}}); line(9,9,20,7); painter->drawEllipse(QRectF(3,15,6,5)); painter->drawEllipse(QRectF(14,13,6,5)); break;
-        case Icon::Image: box(3,3,18,18); painter->drawEllipse(QPointF(8,8),1.5,1.5); path({{3,17},{9,11},{14,16},{17,13},{21,17}}); break;
-        case Icon::Link: painter->save(); painter->translate(12,12); painter->rotate(-40); box(-10,-4,12,8,4); box(-2,-4,12,8,4); painter->restore(); break;
-        case Icon::ChevronLeft: path({{15,5},{8,12},{15,19}}); break;
-        case Icon::ChevronRight: path({{9,5},{16,12},{9,19}}); break;
-        case Icon::External: path({{10,4},{4,4},{4,20},{20,20},{20,14}}); path({{14,3},{21,3},{21,10}}); line(21,3,11,13); break;
-        case Icon::Clock: painter->drawEllipse(QPointF(12,12),9,9); path({{12,6},{12,12},{16,15}}); break;
-        case Icon::Copy: box(8,8,13,13); path({{4,16},{3,16},{3,3},{16,3},{16,4}}); break;
-        case Icon::Trash: line(3,6,21,6); path({{8,6},{8,3},{16,3},{16,6}}); path({{5,6},{6,21},{18,21},{19,6}}); line(10,10,10,17); line(14,10,14,17); break;
-        case Icon::Close: line(5,5,19,19); line(19,5,5,19); break;
-        case Icon::WindowClose:
-            if (mode == QIcon::Active) painter->setPen(QPen(Qt::white, 1.7));
-            line(5,5,19,19); line(19,5,5,19); break;
-        case Icon::Minimize: line(5,12,19,12); break;
-        case Icon::Maximize: box(5,5,14,14,0.8); break;
-        case Icon::Restore: box(5,8,11,11,0.8); path({{8,8},{8,5},{19,5},{19,16},{16,16}}); break;
-        case Icon::Warning: path({{12,3},{22,21},{2,21},{12,3}}); line(12,9,12,14); painter->drawPoint(QPointF(12,18)); break;
-        case Icon::PanelRight: box(3,3,18,18); line(15,3,15,21); break;
-        }
+        if (symbol_ == Icon::WindowClose && mode == QIcon::Active)
+            painter->setPen(Qt::white);
+        paintSymbol(painter, symbol_);
         painter->restore();
     }
     QPixmap pixmap(const QSize& size, QIcon::Mode mode, QIcon::State state) override {
@@ -197,6 +199,16 @@ void drawFavoriteStar(QPainter& painter, const QRectF& bounds, QColor color, boo
     painter.scale(side / 24, side / 24);
     painter.setPen(color);
     paintTabler(&painter, filled ? Icon::StarFilled : Icon::Star, "star", filled ? "filled" : "outline");
+    painter.restore();
+}
+void drawIcon(QPainter& painter, Icon symbol, const QRectF& bounds, QColor color) {
+    if (bounds.isEmpty()) return;
+    painter.save();
+    const auto side = qMin(bounds.width(), bounds.height());
+    painter.translate(bounds.center() - QPointF(side / 2, side / 2));
+    painter.scale(side / 24, side / 24);
+    painter.setPen(color);
+    paintSymbol(&painter, symbol);
     painter.restore();
 }
 QIcon icon(Icon symbol) { return QIcon(new OutlineIconEngine(symbol)); }

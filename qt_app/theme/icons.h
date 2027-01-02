@@ -6,7 +6,7 @@
 class QPainter;
 
 namespace ffmpegpp::theme {
-// Small, bundled outline icons: no platform icon theme or font dependency.
+// Bundled MIT Tabler artwork shared by controls and canvas glyphs.
 enum class Icon {
     Menu, Projects, Queue, Library, Settings, Plugin, NewFile, Open, Save,
     Undo, Redo, Import, Export, Search, Plus, Minus, Fit, Grid, Info, Check,
@@ -17,6 +17,7 @@ enum class Icon {
     LogicAnd, LogicOr, LogicNot, LogicNand, LogicNor, LogicXor, LogicXnor
 };
 [[nodiscard]] QIcon icon(Icon symbol);
+void drawIcon(QPainter& painter, Icon symbol, const QRectF& bounds, QColor color);
 // Tabler Icons v3.36.0, MIT; the same SVGs are used by favorite badges and controls.
 void drawFavoriteStar(QPainter& painter, const QRectF& bounds, QColor color, bool filled);
 [[nodiscard]] QIcon primaryIcon(Icon symbol);

@@ -12,29 +12,10 @@ namespace {
 // A 14-unit glyph makes the media type legible without relying on port colour.
 // Draw directly in world coordinates so lines stay sharp at fractional zoom.
 void paintMediaGlyph(QPainter& painter, QPointF origin, std::optional<model::MediaType> type, QColor color) {
-    painter.save();
-    painter.translate(origin);
-    painter.setPen(QPen(color, 1.35, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
-    painter.setBrush(Qt::NoBrush);
-    if (type == model::MediaType::video) {
-        painter.drawRoundedRect(QRectF(0.75, 2, 12.5, 10), 2, 2);
-        const QPointF play[] = {{5.5, 4.5}, {9.5, 7}, {5.5, 9.5}};
-        painter.setPen(Qt::NoPen);
-        painter.setBrush(color);
-        painter.drawPolygon(play, 3);
-    } else if (type == model::MediaType::audio) {
-        const QLineF bars[] = {{1, 6, 1, 8}, {4, 3, 4, 11}, {7, 1, 7, 13}, {10, 4, 10, 10}, {13, 6, 13, 8}};
-        painter.drawLines(bars, 5);
-    } else if (type == model::MediaType::image) {
-        painter.drawRoundedRect(QRectF(0.75, 1.5, 12.5, 11), 2, 2);
-        painter.drawPoint(QPointF(4, 4.5));
-        const QPointF peaks[] = {{1, 10.5}, {4.5, 7.5}, {6.5, 9}, {10, 5.5}, {13, 8.5}};
-        painter.drawPolyline(peaks, 5);
-    } else {
-        painter.drawRoundedRect(QRectF(1, 4.5, 12, 8), 2, 2);
-        painter.drawLine(QPointF(3, 1.5), QPointF(11, 1.5));
-    }
-    painter.restore();
+    const auto symbol = type == model::MediaType::video ? theme::Icon::Video :
+        type == model::MediaType::audio ? theme::Icon::Audio :
+        type == model::MediaType::image ? theme::Icon::Image : theme::Icon::Library;
+    theme::drawIcon(painter, symbol, QRectF(origin, QSizeF(14, 14)), color);
 }
 } // namespace
 
@@ -279,17 +260,7 @@ void CanvasView::paintGateSymbol(QPainter& painter, const Node& node, QRectF are
         return;
     }
     if (gate == Gate::timeTrigger) {
-        const auto center = area.center();
-        const double radius = (std::min)(area.width(), area.height()) * 0.35;
-        painter.drawEllipse(center, radius, radius);
-        for (int tick=0; tick<12; ++tick) {
-            const double angle = tick * 3.141592653589793 / 6.;
-            const double inner = radius * (tick % 3 == 0 ? .70 : .80);
-            painter.drawLine(center + QPointF(std::sin(angle)*inner, -std::cos(angle)*inner),
-                center + QPointF(std::sin(angle)*radius*.92, -std::cos(angle)*radius*.92));
-        }
-        painter.drawLine(center, center - QPointF(0, radius * 0.55));
-        painter.drawLine(center, center + QPointF(radius * 0.55, 0));
+        theme::drawIcon(painter, theme::Icon::Clock, area, node.mediaColor);
         painter.restore();
         return;
     }
@@ -365,10 +336,7 @@ void CanvasView::paintEmptyState(QPainter& painter) const {
     painter.setPen(Qt::NoPen);
     painter.setBrush(palette().alternateBase());
     painter.drawRoundedRect(icon, 15, 15);
-    painter.setPen(QPen(palette().color(QPalette::Link), 1.5, Qt::SolidLine, Qt::RoundCap));
-    painter.drawRoundedRect(icon.adjusted(12, 13, -12, -13), 3, 3);
-    painter.drawLine(icon.topLeft() + QPointF(8, 22), icon.topLeft() + QPointF(12, 22));
-    painter.drawLine(icon.topRight() + QPointF(-12, 22), icon.topRight() + QPointF(-8, 22));
+    theme::drawIcon(painter, theme::Icon::Node, icon.adjusted(8, 8, -8, -8), palette().color(QPalette::Link));
     painter.setPen(bg.text);
     centered(emptyTitle_, center.y() - 22);
     painter.setFont(titleFont_);

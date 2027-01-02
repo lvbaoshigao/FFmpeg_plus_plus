@@ -1261,8 +1261,8 @@ void TaskQueue::notifyFinished(const QueueTask& task) {
     emit notificationRequested(QStringLiteral("FFmpeg++"),body,success);
     if (!impl_->presentation) { emit notificationDelivery(task.id,false,QStringLiteral("通知展示已由宿主禁用")); return; }
     if (!systemNotificationAvailable()) { emit notificationDelivery(task.id,false,QStringLiteral("当前桌面不支持托盘系统通知")); return; }
-    if (!impl_->tray) { impl_->tray=new QSystemTrayIcon(this); impl_->tray->setIcon(QApplication::style()->standardIcon(QStyle::SP_MediaPlay)); impl_->tray->setToolTip(QStringLiteral("FFmpeg++")); }
-    impl_->tray->show(); impl_->tray->showMessage(QStringLiteral("FFmpeg++"),body,success ? QSystemTrayIcon::Information : QSystemTrayIcon::Warning,4000);
+    if (!impl_->tray) { impl_->tray=new QSystemTrayIcon(this); impl_->tray->setIcon(theme::icon(theme::Icon::Play)); impl_->tray->setToolTip(QStringLiteral("FFmpeg++")); }
+    impl_->tray->show(); impl_->tray->showMessage(QStringLiteral("FFmpeg++"),body,theme::icon(success ? theme::Icon::Check : theme::Icon::Warning),4000);
     emit notificationDelivery(task.id,true,QStringLiteral("已提交系统通知，显示情况由桌面环境决定"));
 }
 

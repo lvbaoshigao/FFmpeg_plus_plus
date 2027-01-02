@@ -140,10 +140,8 @@ private slots:
     void bundledIconsFollowPalette() {
         for (auto mode : {Mode::light, Mode::gray, Mode::black}) {
             apply(*qApp, mode);
-            for (auto symbol : {Icon::Menu, Icon::Projects, Icon::Queue, Icon::Library, Icon::Settings,
-                                Icon::Plugin, Icon::Open, Icon::Search, Icon::Sliders, Icon::Keyboard,
-                                Icon::Node, Icon::PanelLeft, Icon::Assistant, Icon::Storage, Icon::Updates,
-                                Icon::Logs, Icon::Exit, Icon::Import, Icon::Export, Icon::Market, Icon::Star, Icon::StarFilled}) {
+            for (int value = int(Icon::Menu); value <= int(Icon::LogicXnor); ++value) {
+                const auto symbol = static_cast<Icon>(value);
                 for (bool primary : {false, true}) for (auto state : {QIcon::Normal, QIcon::Disabled}) {
                     const auto source = primary ? primaryIcon(symbol) : icon(symbol);
                     const auto image = source.pixmap({20, 20}, 2., state).toImage();
