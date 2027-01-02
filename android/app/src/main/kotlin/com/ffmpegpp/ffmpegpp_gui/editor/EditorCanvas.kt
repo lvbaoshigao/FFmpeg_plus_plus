@@ -33,6 +33,9 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.painter.Painter
+import androidx.compose.ui.graphics.vector.rememberVectorPainter
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.drawscope.DrawScope
@@ -99,7 +102,7 @@ private fun JSONObject.portPoint(port: EditorPort): Offset {
 }
 
 /** Gate symbols use the same world transform as node outlines and port hit targets. */
-private fun DrawScope.gateSymbol(gate: String, iec: Boolean, center: Offset, ink: Color, paint: TextPaint) {
+private fun DrawScope.gateSymbol(gate: String, iec: Boolean, center: Offset, ink: Color, paint: TextPaint, symbol: Painter?) {
     val inverse = gate == "not" || gate == "nand" || gate == "nor" || gate == "xnor"
     val stroke = Stroke(2.4f)
     val x = center.x - 22f
@@ -118,30 +121,11 @@ private fun DrawScope.gateSymbol(gate: String, iec: Boolean, center: Offset, ink
         paint.color = ink.toArgb()
         drawContext.canvas.nativeCanvas.drawText(mark, (x + right - paint.measureText(mark)) / 2f, y + 6f, paint)
     } else {
-        val outline = Path().apply {
-            moveTo(x, y - 16f)
-            when (gate) {
-                "not" -> { lineTo(right, y); lineTo(x, y + 16f) }
-                "and", "nand" -> {
-                    lineTo(right - 16f, y - 16f)
-                    cubicTo(right + 5f, y - 16f, right + 5f, y + 16f, right - 16f, y + 16f)
-                    lineTo(x, y + 16f)
-                }
-                else -> {
-                    cubicTo(x + 20f, y - 16f, right - 6f, y - 10f, right, y)
-                    cubicTo(right - 6f, y + 10f, x + 20f, y + 16f, x, y + 16f)
-                    cubicTo(x + 10f, y + 5f, x + 10f, y - 5f, x, y - 16f)
-                }
-            }
-            close()
-            if (gate == "xor" || gate == "xnor") {
-                moveTo(x - 6f, y + 16f)
-                cubicTo(x + 4f, y + 5f, x + 4f, y - 5f, x - 6f, y - 16f)
-            }
+        withTransform({ translate(center.x - 24f, center.y - 24f) }) {
+            with(checkNotNull(symbol)) { draw(Size(48f, 48f), colorFilter = ColorFilter.tint(ink)) }
         }
-        drawPath(outline, ink, style = stroke)
     }
-    if (inverse) drawCircle(ink, 4f, Offset(right + 4f, y), style = stroke)
+    if (iec && inverse) drawCircle(ink, 4f, Offset(right + 4f, y), style = stroke)
 }
 
 private class EditorScene(val session: EditorSession) {
@@ -328,6 +312,8 @@ internal fun EditorCanvas(s: EditorSession, modifier: Modifier, closePane: (() -
     val focus = remember { FocusRequester() }
     LaunchedEffect(s, s.panel) { if (s.panel == null) focus.requestFocus() }
     val iec = s.app.settings.optString("gateStd") == "iec"
+    val gateSymbols = if (iec) emptyMap() else listOf("and", "or", "not", "nand", "nor", "xor", "xnor")
+        .associateWith { rememberVectorPainter(tablerVector("logic-$it")) }
     val bg = when (s.app.settings.optString("canvasBg")) {
         "black" -> Color.Black
         "white" -> Color.White
@@ -410,10 +396,13 @@ internal fun EditorCanvas(s: EditorSession, modifier: Modifier, closePane: (() -
                     }
                     val fill = if (selected) colors.primaryContainer else colors.surfaceContainerHigh
                     val ink = if (selected) colors.onPrimaryContainer else colors.onSurface
-                    drawRoundRect(fill, rect.topLeft, rect.size, CornerRadius(18f))
-                    drawRoundRect(if (selected) colors.primary else colors.outline, rect.topLeft, rect.size, CornerRadius(18f),
-                        style = Stroke((if (selected) 3f else 1f) / zoom))
-                    drawRoundRect(accent, rect.topLeft + Offset(22f, 14f), Size(32f, 5f), CornerRadius(3f))
+                    val corner = CornerRadius(20f)
+                    drawRoundRect(Color.Black.copy(alpha = if (colors.surface.luminance() < .5f) .22f else .07f),
+                        rect.topLeft + Offset(0f, 3f), rect.size, corner)
+                    drawRoundRect(fill, rect.topLeft, rect.size, corner)
+                    drawRoundRect(if (selected) colors.primary else colors.outline.copy(alpha = .55f),
+                        rect.topLeft, rect.size, corner, style = Stroke((if (selected) 3f else 1.2f) / zoom))
+                    drawRoundRect(accent, rect.topLeft + Offset(22f, 15f), Size(34f, 5f), CornerRadius(3f))
                     val title = s.title(n)
                     val tail = when {
                         n.editorGate.isNotEmpty() -> n.editorGate
@@ -425,7 +414,7 @@ internal fun EditorCanvas(s: EditorSession, modifier: Modifier, closePane: (() -
                     val textWidth = CardWidth - if (hasSymbol) 106f else 44f
                     label(title, rect.topLeft + Offset(22f, 54f), textWidth, 17f, ink, true)
                     label(tail, rect.topLeft + Offset(22f, 85f), textWidth, 13f, ink)
-                    if (hasSymbol) gateSymbol(n.editorGate, iec, rect.topLeft + Offset(150f, 54f), ink, paint)
+                    if (hasSymbol) gateSymbol(n.editorGate, iec, rect.topLeft + Offset(150f, 54f), ink, paint, gateSymbols[n.editorGate])
                     scene.ports[n.editorId]?.forEach { port ->
                         val pos = n.portPoint(port) + delta
                         val color = if (port.control) colors.tertiary else colors.primary

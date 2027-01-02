@@ -376,7 +376,7 @@ private fun Page(app: MobileApp, route: String) {
         "crash" -> CrashPage(app)
         "credits" -> CreditsPage(app)
         "ads" -> AdsPage(app)
-        "keys" -> KeysPage(app)
+        "keys" -> SettingsPage(app)
         "mcp" -> McpPage(app)
         "ai" -> AiPage(app)
         "chat" -> ChatPage(app)

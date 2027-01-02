@@ -11,9 +11,6 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.PlaylistAdd
-import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -24,6 +21,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.paneTitle
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -126,12 +124,13 @@ fun EditorPage(app: MobileApp) {
             chrome.zoomFeedback = false
         }
     }
-    BoxWithConstraints(Modifier.fillMaxSize().editorKeys(s)) {
+    BoxWithConstraints(Modifier.fillMaxSize().imePadding().editorKeys(s)) {
         val panel = s.panel?.takeIf { it in editorSheets }
         // A portrait canvas cannot share its width with a useful editor form.
         // Keep the canvas full width and place the form below it instead.
-        val bottomPanel = panel != null && !landscape
+        val minimumPanelWidth = 240.dp * LocalDensity.current.fontScale.coerceIn(1f, 1.4f)
         val panelWidth = minOf(maxWidth * .42f, 400.dp)
+        val bottomPanel = panel != null && (!landscape || panelWidth < minimumPanelWidth)
         val panelHeight = if (bottomPanel) maxHeight * .52f else 0.dp
         val canvasHeight = maxHeight - panelHeight
         val compactCanvas = canvasHeight < 280.dp
@@ -151,7 +150,7 @@ fun EditorPage(app: MobileApp) {
                     minimapBottom = if (chrome.bottom) 56.dp else 12.dp,
                     showMinimap = !chrome.right || canvasHeight >= 384.dp)
                 if (panel != null && !bottomPanel) {
-                    AppSurface(Modifier.width(panelWidth).fillMaxHeight().padding(top = toolbarHeight + 8.dp, end = 4.dp, bottom = 4.dp)
+                    AppSurface(Modifier.width(panelWidth).fillMaxHeight().padding(top = toolbarHeight + 8.dp, end = 8.dp, bottom = 8.dp)
                         .testTag("editor-panel"),
                         shape = MaterialTheme.shapes.large, color = MaterialTheme.colorScheme.surfaceContainer) {
                         EditorSheet(s, panel, draft, ::closePanel, compact = true)
@@ -206,8 +205,8 @@ fun EditorPage(app: MobileApp) {
             } else EditorEdgeHandle(Modifier.align(Alignment.CenterEnd).padding(end = if (panel == null || bottomPanel) 0.dp else panelWidth),
                 "right", s.t("显示节点工具栏", "Show node toolbar")) { chrome.right = true }
         }
-        if (bottomPanel && panel != null) {
-            AppSurface(Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(panelHeight).padding(4.dp)
+        if (bottomPanel) {
+            AppSurface(Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(panelHeight).padding(start = 8.dp, end = 8.dp, bottom = 8.dp, top = 4.dp)
                 .testTag("editor-panel"), shape = MaterialTheme.shapes.large,
                 color = MaterialTheme.colorScheme.surfaceContainer) {
                 EditorSheet(s, panel, draft, ::closePanel, compact = true)
@@ -325,11 +324,15 @@ private fun EditorSheet(s: EditorSession, panel: EditorPanel, draft: EditorDraft
     }
     Column(Modifier.semantics { paneTitle = heading }) {
         if (compact) {
-            Row(Modifier.fillMaxWidth().padding(start = 8.dp, end = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+            Row(Modifier.fillMaxWidth().padding(start = 12.dp, end = 6.dp, top = 4.dp, bottom = 2.dp),
+                verticalAlignment = Alignment.CenterVertically) {
                 Text(heading, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis,
-                    style = MaterialTheme.typography.titleSmall.copy(fontSize = 14.sp, lineHeight = 20.sp))
+                    style = MaterialTheme.typography.titleSmall.copy(fontSize = 15.sp, lineHeight = 20.sp,
+                        fontWeight = FontWeight.SemiBold))
                 ActionIcon(NativePillIcon.Close, s.t("关闭面板", "Close panel"), click = close)
             }
+            HorizontalDivider(Modifier.padding(horizontal = 12.dp),
+                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = .55f))
         } else PageHeader(heading, null, close)
         Box(Modifier.fillMaxWidth().weight(1f)) {
             when (panel) {
@@ -346,7 +349,7 @@ private fun EditorSheet(s: EditorSession, panel: EditorPanel, draft: EditorDraft
 
 @Composable
 private fun AlignPanel(s: EditorSession) {
-    Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(12.dp)) {
+    Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(10.dp)) {
         Panel {
             listOf(
                 Triple("x", "min", s.t("靠左对齐", "Align left")), Triple("x", "center", s.t("水平居中", "Align horizontal centers")),
@@ -366,7 +369,7 @@ private fun AlignPanel(s: EditorSession) {
 @Composable
 private fun EditorOptions(s: EditorSession, draft: EditorDraft) {
     val app = s.app
-    Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         if (s.selectionSummary() != null || s.clipboard != null) Panel {
             s.selectionSummary()?.let { Text(it, maxLines = 1, overflow = TextOverflow.Ellipsis,
                 style = MaterialTheme.typography.titleSmall) }
@@ -434,11 +437,15 @@ private fun EditorOptions(s: EditorSession, draft: EditorDraft) {
             SettingRow(s.t("重置节点图", "Reset graph"), null, { s.panel = EditorPanel.Reset }) { Icon(Icons.Default.RestartAlt, null) }
         }
         Panel {
-            Text(s.t("画布操作", "Canvas gestures"), style = MaterialTheme.typography.titleMedium)
+            Text(s.t("画布操作", "Canvas gestures"), style = MaterialTheme.typography.titleSmall.copy(
+                fontSize = 15.sp, lineHeight = 20.sp, fontWeight = FontWeight.SemiBold))
+            val hint = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp, lineHeight = 18.sp)
             Text(s.t("拖动空白处平移，双指缩放。轻点节点选中，再点一次编辑。长按节点多选，长按空白处添加节点。",
-                "Drag empty space to pan, pinch to zoom. Tap a node twice for properties. Hold a node to multi-select or empty space to add."))
+                "Drag empty space to pan, pinch to zoom. Tap a node twice for properties. Hold a node to multi-select or empty space to add."),
+                style = hint, color = MaterialTheme.colorScheme.onSurfaceVariant)
             Text(s.t("圆形端口传输媒体，方形端口传输控制信号。拖动端口连线，或依次点按实心输出和空心输入。点按连线可插入节点或断开。",
-                "Round ports carry media, square ports carry control signals. Drag or tap a filled output and a hollow input. Tap a wire to insert or disconnect."))
+                "Round ports carry media, square ports carry control signals. Drag or tap a filled output and a hollow input. Tap a wire to insert or disconnect."),
+                style = hint, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
 }

@@ -15,9 +15,6 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.text.selection.SelectionContainer
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.OpenInNew
-import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -330,8 +327,6 @@ private fun LogRecord(app: MobileApp, group: DiagnosticGroup, selecting: Boolean
                     style = MaterialTheme.typography.labelMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 if (!expanded) Text(log.message, maxLines = 2, overflow = TextOverflow.Ellipsis,
                     style = MaterialTheme.typography.bodyMedium.copy(fontFamily = FontFamily.Monospace))
-                if (count > 1) Text(group.timeRange(app.zh), style = MaterialTheme.typography.bodySmall,
-                    color = colors.onSurfaceVariant)
             }
             if (selecting) TriStateCheckbox(when (marked) {
                 0 -> ToggleableState.Off

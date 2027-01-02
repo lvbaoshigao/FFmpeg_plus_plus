@@ -24,7 +24,7 @@ private fun normalizedLabel(text: String) = text.lowercase().replace(separators,
 private val searchAliases = listOf(
     "壁纸 背景 背景图 wallpaper background", "字号 字体大小 文字大小 fontsize textsize",
     "深色 暗色 夜间模式 dark darkmode nightmode", "主题色 强调色 配色 accent themecolor accentcolor",
-    "快捷键 热键 键位 shortcuts hotkey keybinding", "自动保存 草稿 autosave draft",
+    "自动保存 草稿 autosave draft",
     "液态玻璃 玻璃 liquidglass glass", "模糊 毛玻璃 磨砂 blur frosted",
     "预加载 预热 preload prewarm", "缓存 清缓存 cache cleanup purge",
 ).flatMap { group -> group.split(' ').let { words -> words.map { it to words } } }.toMap()

@@ -106,7 +106,6 @@ dependencies {
     implementation("androidx.activity:activity-compose:1.12.3")
     implementation("androidx.compose.foundation:foundation:1.10.3")
     implementation("androidx.compose.material3:material3:1.4.0")
-    implementation("androidx.compose.material:material-icons-extended:1.7.8")
     implementation("io.github.kyant0:backdrop:1.0.6")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
     testImplementation("org.robolectric:robolectric:4.16.1")

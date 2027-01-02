@@ -120,9 +120,13 @@ class SettingsReferenceLayoutTest {
         assertEquals("The title must keep the shared left inset", titleInset, titleText.left - titlePill.left, 1f)
         assertEquals("The title must keep the shared right inset", titleInset, titlePill.right - titleText.right, 1f)
         val card = compose.onAllNodesWithTag("settings-group-card").onFirst().fetchSemanticsNode().boundsInRoot
-        val screenInset = with(compose.density) { 10.dp.toPx() }
+        val screenInset = with(compose.density) { 16.dp.toPx() }
         assertEquals("Cards must leave more room at the left screen edge", screenInset, card.left, 1f)
         assertEquals("Cards must leave the same room at the right screen edge", screenInset, view.width - card.right, 1f)
+        val heading = compose.onNodeWithTag("settings-group-heading-General").fetchSemanticsNode().boundsInRoot
+        val firstRow = compose.onNodeWithTag("settings-row-language").fetchSemanticsNode().boundsInRoot
+        assertEquals("Section headings must align with card content", firstRow.left, heading.left, 1f)
+        assertTrue("Settings rows must have a comfortable vertical target", firstRow.height >= with(compose.density) { 54.dp.toPx() } - 1f)
         val rows = listOf("语言", "主题与卡片", "图标包与语言包", "背景", "字体").map { label ->
             compose.onNodeWithText(label).assertIsDisplayed().fetchSemanticsNode().boundsInRoot
         }

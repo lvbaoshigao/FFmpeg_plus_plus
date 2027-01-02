@@ -9,14 +9,12 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowForwardIos
-import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -33,17 +31,17 @@ internal fun EditorProperties(s: EditorSession) {
     val node = s.node
     val block = s.block
     val edge = s.edge
-    Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+    Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         when {
             node != null -> key(node.editorId) {
                 Panel {
-                    Text(s.title(node), style = MaterialTheme.typography.titleMedium)
+                    Text(s.title(node), style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold))
                     TextFieldRow(s.t("自定义名称（可选）", "Custom name (optional)"), node.editorParams.optString("node_name")) { name ->
                         s.edit { node(node.editorId)?.let { it.put("params", it.editorParams.put("node_name", name)) } }
                     }
                 }
                 Panel {
-                    Text(s.t("节点参数", "Node parameters"), style = MaterialTheme.typography.titleMedium)
+                    Text(s.t("节点参数", "Node parameters"), style = MaterialTheme.typography.titleSmall.copy(fontSize = 15.sp, lineHeight = 20.sp, fontWeight = FontWeight.SemiBold))
                     when {
                         node.editorGate.isNotEmpty() -> GateProperties(s, node)
                         node.editorKey !in s.catalog.byKey -> {
@@ -56,7 +54,7 @@ internal fun EditorProperties(s: EditorSession) {
                     }
                 }
                 Panel {
-                    Text(s.t("节点属性", "Node attributes"), style = MaterialTheme.typography.titleMedium)
+                    Text(s.t("节点属性", "Node attributes"), style = MaterialTheme.typography.titleSmall.copy(fontSize = 15.sp, lineHeight = 20.sp, fontWeight = FontWeight.SemiBold))
                     val entry = s.catalog.byKey[node.editorKey]
                     SettingRow(s.t("节点名称", "Node name"), entry?.let { s.t(it.zh, it.en) } ?: node.editorKey)
                     SettingRow(s.t("节点类型", "Node type"), node.editorKey)
@@ -89,7 +87,7 @@ internal fun EditorProperties(s: EditorSession) {
                 Panel { MoveButtons(s, block.childIds.toSet()) }
             }
             edge != null -> Panel {
-                Text(s.endpoint(edge.editorFrom) + " → " + s.endpoint(edge.editorTo), style = MaterialTheme.typography.titleMedium)
+                Text(s.endpoint(edge.editorFrom) + " → " + s.endpoint(edge.editorTo), style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold))
                 if (edge.editorKind == "data" && !edge.has("fromPort") && !edge.has("toPort")) {
                     LiquidActionButton({ s.tools() }) { Text(s.t("在此处插入节点", "Insert node here")) }
                 }
@@ -139,8 +137,8 @@ private fun MoveButtons(s: EditorSession, ids: Set<String>) {
             Triple(Icons.Default.ArrowDownward, s.t("向下", "Down"), 0 to 1),
             Triple(Icons.AutoMirrored.Filled.ArrowForwardIos, s.t("向右", "Right"), 1 to 0),
         ).forEach { (icon, label, direction) ->
-            LiquidIconButton({ s.edit { move(ids, direction.first * GridStep, direction.second * GridStep) } }, Modifier.size(24.dp)) {
-                Icon(icon, label, Modifier.size(12.dp))
+            LiquidIconButton({ s.edit { move(ids, direction.first * GridStep, direction.second * GridStep) } }, Modifier.size(32.dp)) {
+                Icon(icon, label, Modifier.size(14.dp))
             }
         }
     }

@@ -8,10 +8,6 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.ReceiptLong
-import androidx.compose.material.icons.automirrored.rounded.ViewSidebar
-import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -73,13 +69,12 @@ fun SettingsPage(app: MobileApp) {
         focus.clearFocus()
         when (id) {
             "ai", "logs", "crash" -> app.go(id)
-            "shortcuts" -> app.go("keys")
             else -> selected = id
         }
     }
     BackHandler(enabled = page != null || searching || search.isNotEmpty(), onBack = ::back)
     val glass = LocalStyle.current == Appearance.Glass
-    val margin = 10.dp
+    val margin = 16.dp
     SettingsViewport(header = {
         if (page != null) PageHeader(app.t(page.zh, page.en), onBack = ::back)
         else SearchablePageHeader(app.t("设置", "Settings"), subtitle = null,
@@ -105,22 +100,23 @@ fun SettingsPage(app: MobileApp) {
             }
         } else {
             val colors = MaterialTheme.colorScheme
-            val groupPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
+            val cardInset = 14.dp
+            val groupPadding = PaddingValues(horizontal = cardInset, vertical = 6.dp)
             LazyColumn(Modifier.widthIn(max = 760.dp).fillMaxSize().testTag("settings-list"),
                 state = if (query.empty) list else results,
                 contentPadding = workspaceListPadding(horizontal = margin, top = headerInset + 3.dp, bottom = margin),
-                verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (query.empty) {
                     items(SettingsGroup.entries, key = { it.name }) { group ->
-                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                            Text(app.t(group.zh, group.en), Modifier.padding(horizontal = 4.dp).semantics { heading() },
+                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Text(app.t(group.zh, group.en), Modifier.padding(horizontal = cardInset).testTag("settings-group-heading-" + group.name).semantics { heading() },
                                 color = MaterialTheme.colorScheme.primary,
                                 style = MaterialTheme.typography.titleSmall.copy(fontSize = 12.sp, lineHeight = 16.sp))
                             Panel(Modifier.testTag("settings-group-card"), contentPadding = groupPadding) {
                                 Column {
                                     settingDestinations.filter { it.group == group }.forEachIndexed { index, entry ->
                                         if (index != 0) HorizontalDivider(
-                                            modifier = Modifier.padding(start = if (glass) 34.dp else 28.dp),
+                                            modifier = Modifier.padding(start = if (glass) 30.dp else 26.dp),
                                             color = colors.outlineVariant.copy(alpha = if (glass) .65f else .48f),
                                         )
                                         DestinationRow(app, entry, query, null) { open(entry.id) }
@@ -235,7 +231,6 @@ private fun DestinationRow(app: MobileApp, entry: SettingDestination, query: Set
         "tasks" -> Icons.Rounded.Notifications
         "logs" -> Icons.AutoMirrored.Rounded.ReceiptLong
         "crash" -> Icons.Rounded.Warning
-        "shortcuts" -> Icons.Rounded.Keyboard
         "ai" -> Icons.Rounded.AutoAwesome
         "updateSource" -> Icons.Rounded.SystemUpdate
         "predictiveBack" -> Icons.Rounded.Swipe
@@ -255,16 +250,16 @@ private fun DestinationRow(app: MobileApp, entry: SettingDestination, query: Set
     }
     val glass = LocalStyle.current == Appearance.Glass
     val titleStyle = MaterialTheme.typography.bodyLarge.copy(fontSize = 15.sp, lineHeight = 20.sp)
-    val summaryStyle = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp, lineHeight = 16.sp)
-    Row(Modifier.fillMaxWidth().heightIn(min = 44.dp).settingAction(open).padding(vertical = 4.dp),
-        horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+    val summaryStyle = MaterialTheme.typography.bodySmall.copy(fontSize = 11.sp, lineHeight = 14.sp)
+    Row(Modifier.fillMaxWidth().heightIn(min = 54.dp).testTag("settings-row-" + entry.id).settingAction(open).padding(vertical = 5.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
         if (glass) {
-            Box(Modifier.size(24.dp).background(colors.primary.copy(alpha = .10f), MaterialTheme.shapes.small),
+            Box(Modifier.size(22.dp).background(colors.primary.copy(alpha = .10f), MaterialTheme.shapes.small),
                 contentAlignment = Alignment.Center) {
-                Icon(icon, null, Modifier.size(18.dp), tint = colors.primary)
+                Icon(icon, null, Modifier.size(16.dp), tint = colors.primary)
             }
         } else Icon(icon, null, Modifier.size(18.dp), tint = colors.primary)
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
+        Column(Modifier.weight(1f)) {
             if (match != null) Text(highlight(app.t(entry.group.zh, entry.group.en)),
                 style = summaryStyle, color = colors.primary,
                 maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)

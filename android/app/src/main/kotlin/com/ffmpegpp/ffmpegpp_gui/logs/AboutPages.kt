@@ -16,9 +16,6 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.OpenInNew
-import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -55,8 +52,8 @@ import kotlinx.coroutines.withContext
 private data class CreditProject(val name: String, val license: String, val zh: String, val en: String, val url: String)
 
 private val nativeCredits = listOf(
-    CreditProject("Tabler Icons", "MIT", "原生编辑器药丸控件与收藏星标的 SVG 图标。",
-        "SVG icons for native editor pill controls and favorite stars.", "https://github.com/tabler/tabler-icons"),
+    CreditProject("Tabler Icons", "MIT", "导航、设置、编辑器与收藏星标使用的 SVG 图标。",
+        "SVG icons for navigation, settings, editor controls and favorite stars.", "https://github.com/tabler/tabler-icons"),
     CreditProject("Backdrop / Shapes", "Apache 2.0", "玻璃材质、折射与导航交互动效参考。",
         "Glass surfaces, refraction and navigation interaction reference.", "https://github.com/Kyant0/AndroidLiquidGlass"),
     CreditProject("Material Icons", "Apache 2.0", "Android 操作图标，底栏默认图标由应用自行绘制。",
@@ -93,6 +90,7 @@ private fun LicenseDialog(app: MobileApp, onClose: () -> Unit) {
         "Apache 2.0" to "licenses/Apache-2.0.txt",
         "NanoHTTPD" to "licenses/nanohttpd.txt",
         "Tabler Icons · MIT" to "licenses/tabler-icons.txt",
+        "Tabler Icons (mainline) · MIT" to "licenses/tabler-icons-mainline.txt",
         "JSON for Modern C++" to "licenses/nlohmann-json.txt",
         "miniz" to "licenses/miniz.txt",
         "WAMR" to "licenses/LICENSE-WAMR",

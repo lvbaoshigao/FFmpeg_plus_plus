@@ -34,7 +34,7 @@ import kotlin.math.ceil
 
 @Composable
 internal fun EditorChoiceRow(options: Map<String, String>, value: String, choose: (String) -> Unit) {
-    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         options.forEach { (id, label) ->
             AppFilterChip(value == id, { choose(id) }, { Text(label, maxLines = 1, softWrap = false,
                 style = MaterialTheme.typography.labelSmall.copy(fontSize = 14.sp, lineHeight = 20.sp)) },
@@ -101,23 +101,27 @@ internal fun EditorToolbox(s: EditorSession, compact: Boolean = false) {
         // cards fit. Large fonts and narrow side panels fall back to a readable row.
         val minCardWidth = (if (dense) 136.dp else 160.dp) * fontScale
         val columns = if (listLayout || maxWidth < minCardWidth * 2 + 32.dp) 1 else 2
-        LazyColumn(state = list, contentPadding = PaddingValues(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        val shortPanel = maxHeight < 220.dp * fontScale
+        LazyColumn(state = list, contentPadding = PaddingValues(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             item {
-                Panel(Modifier.testTag("editor-library-filters"), contentPadding = PaddingValues(if (compact) 4.dp else 8.dp)) {
-                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Panel(Modifier.testTag("editor-library-filters"), contentPadding = PaddingValues(if (compact) 6.dp else 10.dp)) {
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
                             Box(Modifier.weight(1f).testTag("editor-library-search-area")) {
                                 Box(Modifier.fillMaxWidth(.8f)) { Search(s, query) { query = it } }
                             }
-                            if (compact && wire != null) LiquidIconButton({ filters = !filters }, Modifier.size(32.dp), tonal = filters) {
-                                TablerPillIcon(NativePillIcon.Adjustments, s.t("插入选项", "Insertion options"), Modifier.size(16.dp))
+                            if (compact && (wire != null || shortPanel)) LiquidIconButton({ filters = !filters }, Modifier.size(32.dp), tonal = filters) {
+                                TablerPillIcon(NativePillIcon.Adjustments, if (shortPanel) s.t("筛选与排序", "Filter and sort") else s.t("插入选项", "Insertion options"), Modifier.size(16.dp))
                             }
                         }
                         if (s.clipboard != null && s.insertAt != null) {
                             TextButton({ s.paste(s.insertAt); s.panel = null }) { Text(s.t("粘贴到此处", "Paste here"), maxLines = 1, softWrap = false) }
                         }
-                        EditorChoiceRow(groups, group) { group = it }
-                        EditorToolboxLayout(s, layout, usage)
+                        // Keep node choices visible on short landscape canvases and above the keyboard.
+                        if (!shortPanel || filters) {
+                            EditorChoiceRow(groups, group) { group = it }
+                            EditorToolboxLayout(s, layout, usage)
+                        }
                         if (!compact || filters) {
                             if (wire != null) ToggleRow(s.t("插入数据连线", "Insert into media wire"), insert,
                                 s.endpoint(wire.editorFrom) + " → " + s.endpoint(wire.editorTo)) { insert = it }
@@ -127,7 +131,7 @@ internal fun EditorToolbox(s: EditorSession, compact: Boolean = false) {
             }
             if (entries.isEmpty()) item { Text(s.t("没有匹配的节点，可更换类别或清空搜索", "No matches. Change category or clear the search.")) }
             items(entries.chunked(columns)) { row ->
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     row.forEach { entry ->
                         val favorite = entry.key in favorites
                         val add = { s.add(entry, if (insert && entry.category != "control") wire else null) }
@@ -139,12 +143,12 @@ internal fun EditorToolbox(s: EditorSession, compact: Boolean = false) {
                             }
                         }
                         CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides 0.dp) {
-                            AppSurface(onClick = add, modifier = Modifier.weight(1f).heightIn(min = 36.dp)
-                                .testTag("editor-library-card"), shape = RoundedCornerShape(8.dp),
+                            AppSurface(onClick = add, modifier = Modifier.weight(1f).heightIn(min = 40.dp)
+                                .testTag("editor-library-card"), shape = RoundedCornerShape(12.dp),
                                 color = MaterialTheme.colorScheme.surfaceContainerHigh) {
                                 Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
-                                    Column(Modifier.weight(1f).padding(start = if (dense) 8.dp else 10.dp, end = 4.dp,
-                                        top = 6.dp, bottom = 6.dp)) {
+                                    Column(Modifier.weight(1f).padding(start = if (dense) 10.dp else 12.dp, end = 4.dp,
+                                        top = 8.dp, bottom = 8.dp)) {
                                         EditorLibraryTitle(s.t(entry.zh, entry.en), dense)
                                         if (listLayout) Text(groups[entry.category] + " · " + entry.key,
                                             style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.sp, lineHeight = 14.sp),
@@ -181,7 +185,7 @@ private fun EditorLibraryTitle(title: String, dense: Boolean) {
 private fun EditorToolboxLayout(s: EditorSession, layout: String, usage: Boolean) {
     var sortMenu by remember { mutableStateOf(false) }
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+        horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         AppSurface(Modifier.testTag("editor-library-layout"), shape = CircleShape, color = MaterialTheme.colorScheme.surfaceContainerHigh) {
             Row(Modifier.selectableGroup().padding(1.dp)) {
                 listOf(

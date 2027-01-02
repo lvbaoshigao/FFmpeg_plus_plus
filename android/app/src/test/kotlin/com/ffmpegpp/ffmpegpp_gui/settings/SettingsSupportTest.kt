@@ -45,7 +45,6 @@ class SettingsSupportTest {
             "网格样式" to "nodeEditorStyle", "吸附网格" to "nodeEditorStyle", "自由拖动" to "nodeEditorStyle",
             "画布 点阵" to "nodeEditorStyle", "线条" to "nodeEditorStyle", "隐藏网格" to "nodeEditorStyle",
             "Grid style" to "nodeEditorStyle", "Hidden grid" to "nodeEditorStyle", "Drag nodes freely" to "nodeEditorStyle",
-            "复制所选元素" to "shortcuts", "canvas_paste" to "shortcuts", "Copy selection" to "shortcuts",
             "最高刷新率" to "display", "解析线程数" to "tasks", "发送测试通知" to "tasks",
             "启动时检查更新" to "updateSource", "日志保存目录" to "debug", "默认输出目录" to "output",
         )
@@ -170,7 +169,7 @@ class SettingsSupportTest {
         assertEquals("queue_start_all", shortcutAction("queue", custom, setOf("CONTROL", "M"))?.id)
         assertEquals("project_search", shortcutAction("project", custom, setOf("CONTROL", "3"))?.id)
         assertEquals("nav_library", shortcutAction("queue", custom, setOf("CONTROL", "3"))?.id)
-        assertEquals(SettingsGroup.Shortcuts, settingDestinations.single { it.id == "shortcuts" }.group)
+        assertTrue(settingDestinations.none { it.id == "shortcuts" })
     }
 
     @Test fun updateFeedsFilterPrereleasesAndUseMatchingMirrorNotes() {
@@ -218,7 +217,7 @@ class SettingsSupportTest {
         val en = settingDestinations.map { it.searchItem(false) }
         val zh = settingDestinations.map { it.searchItem(true) }
         for ((query, id) in mapOf("夜间模式" to "theme", "font size" to "font", "自动保存" to "nodeEditorStyle",
-            "oppo 流体云" to "tasks", "hotkey" to "shortcuts", "预加载" to "preload", "github beta" to "updateSource")) {
+            "oppo 流体云" to "tasks", "预加载" to "preload", "github beta" to "updateSource")) {
             for (catalog in listOf(en, zh)) assertTrue(query, filterSettingItems(SettingsQuery(query), catalog).any { it.id == id })
         }
     }

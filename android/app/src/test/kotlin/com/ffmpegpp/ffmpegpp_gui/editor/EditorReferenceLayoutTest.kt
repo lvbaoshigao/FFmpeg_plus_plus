@@ -222,6 +222,23 @@ class EditorReferenceLayoutTest {
         capture("kotlin-editor-library")
     }
 
+    @Test @Config(qualifiers = "w640dp-h360dp-land-xhdpi")
+    fun narrowLandscapeLargeTextUsesBottomPanel() {
+        launch(theme = "liquidGlass", fontSize = 28)
+        compose.onAllNodesWithContentDescription("添加节点").onLast().performClick()
+        val panel = compose.onNodeWithTag("editor-panel").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        val canvas = compose.onNodeWithContentDescription("节点画布", substring = true).fetchSemanticsNode().boundsInRoot
+        assertTrue("A narrow landscape form must use the full width", panel.width >= view.width * .9f)
+        assertTrue("The panel must leave an unobstructed canvas above it", canvas.bottom <= panel.top + 1f)
+        compose.onNodeWithContentDescription("关闭面板").assertIsDisplayed()
+        assertSearchWidth()
+        compose.onAllNodesWithTag("editor-library-card").onFirst().assertIsDisplayed()
+        compose.onNodeWithContentDescription("筛选与排序").assertIsDisplayed().performClick()
+        compose.onNodeWithTag("editor-library-layout").assertExists()
+        compose.onNodeWithContentDescription("筛选与排序").performClick()
+        capture("kotlin-editor-narrow-landscape-large-text")
+    }
+
     @Test fun glassLargeTextKeepsSymmetricPillInsets() {
         launch(theme = "liquidGlass", fontSize = 28)
         capture("kotlin-editor-glass-large-text")

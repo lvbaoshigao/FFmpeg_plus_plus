@@ -55,8 +55,8 @@ internal fun EditorControlPill(modifier: Modifier = Modifier, content: @Composab
             modifier.sampleGlass(source, glassEffect(LocalMobile.current.settings.optString("themePreset"), source.capabilities),
                 CircleShape, tint, 4.dp, 9.dp).floatingGlassEdge()
         Surface(face, shape = CircleShape, color = Color.Transparent, contentColor = colors.onSurface, content = compactContent)
-    } else AppSurface(modifier, shape = CircleShape, color = colors.surfaceContainer,
-        border = BorderStroke(.5.dp, colors.outlineVariant), content = compactContent)
+    } else AppSurface(modifier, shape = CircleShape, color = colors.surfaceContainerHigh,
+        border = BorderStroke(.5.dp, colors.outlineVariant.copy(alpha = .65f)), content = compactContent)
 }
 
 @Composable

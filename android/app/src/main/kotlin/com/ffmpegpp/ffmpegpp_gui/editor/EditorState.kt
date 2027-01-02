@@ -115,7 +115,10 @@ internal class EditorViewport {
             return
         }
         val bounds = Rect(frames.minOf { it.left }, frames.minOf { it.top }, frames.maxOf { it.right }, frames.maxOf { it.bottom })
-        val scale = min((size.width - 48) / bounds.width, (size.height - 48) / bounds.height)
+        // Keep the graph clear of the floating header, zoom pill, node tools and dock.
+        val availableWidth = maxOf(1f, size.width - 96f)
+        val availableHeight = maxOf(1f, size.height - 112f)
+        val scale = min(availableWidth / bounds.width, availableHeight / bounds.height)
         lookAt(bounds.center, scale.coerceAtMost(1.15f))
         fitted = true
     }
